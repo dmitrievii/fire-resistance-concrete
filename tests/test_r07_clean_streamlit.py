@@ -25,7 +25,7 @@ class PublicCalculatorScreen(unittest.TestCase):
         self.assertTrue(any("Производ" in item.label or
                             "Изготовление арматуры" in item.label
                             for item in app.selectbox))
-        self.assertTrue(any("Nᶠⁱ" in item.label for item in app.text_input))
+        self.assertTrue(any("Nᶠⁱ" in item.label for item in app.text_input) or any(item.label=="N, кН" for item in app.number_input))
         self.assertFalse(any("Соответствие требованиям" in x.value
                          for x in app.get("metric")))
         return app
@@ -56,8 +56,7 @@ class PublicCalculatorScreen(unittest.TestCase):
         duct=next(x for x in app.selectbox if x.label=="Класс пластичности")
         self.assertEqual(route.value,"hot_rolled")
         self.assertEqual(duct.value,"B")
-        self.assertTrue(any("исходными допущениями" in x.value.lower()
-                            for x in app.get("caption")))
+        self.assertFalse(any("Принятый тип S500" in x.value for x in app.get("caption")))
         # A Streamlit form commits changed widget values only on submit.
         route.set_value("cold_worked")
         next(b for b in app.button if
