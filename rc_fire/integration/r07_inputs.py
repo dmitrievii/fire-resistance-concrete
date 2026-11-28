@@ -111,12 +111,15 @@ def make_column(inputs:dict):
         if measured_Ecm is None:
             raise ValueError('For non-gravel/granite aggregate, Ecm from tests must be given')
         measured_Ecm=_finite(measured_Ecm,'measured_Ecm_GPa',positive=True)
+    grade=inputs.get('steel_grade','S500')
+    if grade not in ('S240','S400','S500'):
+        raise ValueError('Supported ordinary reinforcement: S240, S400, S500')
     c=new_column(1)
     c.update({
         'name':str(inputs.get('name') or 'К1').strip(),
         'b_mm':v['b_mm'],'h_mm':v['h_mm'],'length_m':v['length_m'],
-        'concrete':cls,'steel_grade':'S500',
-        'f_y_MPa':500.,'E_s_GPa':200.,
+        'concrete':cls,'steel_grade':grade,
+        'f_y_MPa':float(grade[1:]),'E_s_GPa':200.,
         'cover_mm':v['cover_mm'],'stirrup_mm':v['stirrup_mm'],
         'bar_diameter_mm':v['bar_diameter_mm'],
         'mu_x':_finite(inputs.get('mu_x',1.),'mu_x',positive=True),
