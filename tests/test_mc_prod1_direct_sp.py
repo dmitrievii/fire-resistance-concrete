@@ -74,3 +74,26 @@ class TestProd1(unittest.TestCase):
                     "area":q["net_area_m2"],"Ncrit":q["sections"][-1]["nominal"]["y"]["Ncrit_kN"],
                     "MR":q["sections"][-1]["capacity"]["M_Rd_kNm"]})
         print("MC_PROD1_CONVERGENCE",json.dumps(rows,allow_nan=False))
+
+    def test_practical_limit_recheck_and_realistic_compression(self):
+        c=inputs();c["sections"][1]["Mx_kNm"]=200.
+        histories=[]
+        for strips,order in ((96,12),(192,16)):
+            h=m.history(c,end_minute=90,required_minutes=45,**OP,strips=strips,order=order)
+            self.assertEqual(h["engineering_limit_interval_min"],[71,72],h)
+            histories.append({"strips":strips,"order":order,"interval":h["engineering_limit_interval_min"],
+                "U71":h["rows"][-2]["U_engineering"],"U72":h["rows"][-1]["U_engineering"]})
+        # Same geometry and loads as the earlier synthetic B case, but
+        # first-order section verification with actual min. eccentricity.
+        c=inputs();c.update(length_m=13.7)
+        c["sections"]=[{"id":"bottom","z_m":0.,"N_kN":527.16,"Mx_kNm":6.5,"My_kNm":0.}]
+        rows=[]
+        for t in (0,30,45,60,90):
+            q=m.assess(c,t,**OP,strips=96,order=12)
+            self.assertIn(q["state"],(m.WITHIN,m.EXCEEDED),q)
+            s=q["sections"][0]
+            rows.append({"t":t,"state":q["state"],"M0":s["M0_kNm"],"M2":s["M2_kNm"],
+                 "U":q["engineering_utilization"],"U_lower":q["utilization_lower_bound"],
+                 "Ncrit_x":s["nominal"]["x"]["Ncrit_kN"],"Ncrit_y":s["nominal"]["y"]["Ncrit_kN"],
+                 "MR":s["capacity"]["M_Rd_kNm"] if s["capacity"] else None})
+        print("MC_PROD1_LIMIT_RECHECK",json.dumps({"histories":histories,"slender":rows},allow_nan=False))
