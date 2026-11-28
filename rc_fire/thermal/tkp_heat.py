@@ -426,6 +426,11 @@ def sample_tkp_temperature(field,x_mm,y_mm):
     j=np.clip(np.searchsorted(yp,y,side='right')-1,0,ny)
     fx=(x-xp[i])/(xp[i+1]-xp[i])
     fy=(y-yp[j])/(yp[j+1]-yp[j])
-    return float((1-fx)*(1-fy)*padded[j,i]+
-       fx*(1-fy)*padded[j,i+1]+(1-fx)*fy*padded[j+1,i]+
-       fx*fy*padded[j+1,i+1])
+    # Difference-form interpolation preserves an exactly constant field.
+    # Only correct sub-ambient roundoff within the heat solver's 1e-7 C
+    # numerical tolerance; a real source-domain violation remains blocked.
+    low=padded[j,i]+fx*(padded[j,i+1]-padded[j,i])
+    high=padded[j+1,i]+fx*(padded[j+1,i+1]-padded[j+1,i])
+    value=float(low+fy*(high-low))
+    if 20.-1e-7<=value<20.:return 20.
+    return value
