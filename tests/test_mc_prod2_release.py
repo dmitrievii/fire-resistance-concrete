@@ -59,7 +59,12 @@ class ReleaseTests(unittest.TestCase):
         self.assertTrue(a.get("plotly_chart"))
         next(x for x in a.checkbox if x.label.startswith("Указать координаты отдельных")).set_value(True).run()
         self.assertFalse(a.exception,repr(list(a.exception)))
-        self.assertTrue(a.get("arrow_data_frame"))
+        self.assertFalse(a.error,repr(list(a.error)))
+        # AppTest does not expose editable dataframes as ordinary dataframe
+        # elements in every Streamlit version. Verify the actual widget state.
+        editor_key="r07_custom_bar_positions_c1_600_600_20_10_20_3_2"
+        self.assertIn(editor_key,a.session_state)
+        self.assertTrue(a.get("plotly_chart"))
         next(x for x in a.checkbox if x.label.startswith("Указать координаты отдельных")).set_value(False).run()
         next(x for x in a.button if x.label.startswith("+ Добавить сечение")).click().run()
         self.assertEqual(len([x for x in a.number_input if x.label=="N, кН"]),2)
