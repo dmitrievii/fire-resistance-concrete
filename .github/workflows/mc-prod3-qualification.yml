@@ -1,7 +1,7 @@
 name: MC-PROD3 restricted engineering release
 on:
   push:
-    branches: [release/mc-prod3-clean]
+    branches: [release/mc-prod3-clean, release/mc-prod3-hf2-ui]
   workflow_dispatch:
 jobs:
   qualify:
