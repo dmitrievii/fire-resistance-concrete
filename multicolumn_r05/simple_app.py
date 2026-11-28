@@ -213,47 +213,56 @@ with (nullcontext() if engineering_mode else st.form(f"column_fire_design_v07_{c
     st.divider()
     st.subheader("2. Материалы")
     st.markdown("**Бетон**")
-    c1,c3=st.columns(2)
+    c1,c2,c3=st.columns(3)
     with c1:
         strength=field.selectbox("Класс бетона",(
             "C20/25","C25/30","C30/37","C35/45","C40/50"),index=2)
+        consistency=field.selectbox("Консистенция бетонной смеси",(
+            "V3_V4","V1_V2","S1_S2","S3_S5"),index=0,
+            format_func=lambda x:{"V3_V4":"Жёсткая (Ж3–Ж4)","V1_V2":"Жёсткая (Ж1–Ж2)",
+                "S1_S2":"Малоподвижная (П1–П2)","S3_S5":"Подвижная (П3–П5)"}[x],
+            help="Для определения Ecm по таблице 6.3 СП 5.03.01-2020.")
+    with c2:
         agg=field.selectbox("Тип крупного заполнителя",(
             "siliceous","calcareous"),
             format_func=lambda v:"Силикатный" if v=="siliceous" else "Карбонатный")
         density=field.number_input("Сухая плотность, кг/м³",min_value=800.,
             max_value=3000.,value=2200.,step=50.)
-        consistency=field.selectbox("Консистенция бетонной смеси",(
-            "V3_V4","V1_V2","S1_S2","S3_S5"),index=0,
-            help="Для определения Ecm по таблице 6.3 СП 5.03.01-2020.")
-        curing=field.selectbox("Твердение",("natural","heat"),
-            format_func=lambda x:"Естественное" if x=="natural"
-                                      else "Тепловая обработка")
-        ecm_basis=field.selectbox("Основание для модуля Ecm",(
-            "gravel_granite_upto40","measured"),
-            format_func=lambda x:"СП 5.03.01, табл. 6.3 (гравий/гранит до 40 мм)"
-                                 if x=="gravel_granite_upto40" else
-                                 "Результат испытания бетона")
+    with c3:
+        moisture=field.number_input("Массовая влажность бетона, %",min_value=0.,
+            max_value=3.,value=1.5,step=.1)
+        relative_humidity=field.number_input("Относительная влажность среды, %",
+            min_value=1.,max_value=100.,value=44.,step=1.)
+    # All fields remain instantiated even while the expander is closed.
+    # No calculation parameter, default, widget key or range is removed.
+    with st.expander("Дополнительные параметры бетона · Ecm и приложение Л",
+                     expanded=False):
+        a1,a2,a3=st.columns(3)
+        with a1:
+            curing=field.selectbox("Твердение",("natural","heat"),
+                format_func=lambda x:"Естественное" if x=="natural" else "Тепловая обработка")
+            coarse_pct=field.number_input("Объёмная доля крупного заполнителя, %",
+                min_value=1.,max_value=100.,value=40.,step=5.)
+        with a2:
+            ecm_basis=field.selectbox("Основание для модуля Ecm",(
+                "gravel_granite_upto40","measured"),
+                format_func=lambda x:"СП 5.03.01, табл. 6.3 (гравий/гранит до 40 мм)"
+                                     if x=="gravel_granite_upto40" else
+                                     "Результат испытания бетона")
+            grain=field.number_input("Наибольшая крупность заполнителя, мм",
+                min_value=5.,max_value=80.,value=30.,step=5.)
+        with a3:
+            cement=field.number_input("Расход цемента, кг/м³",
+                min_value=100.,max_value=800.,value=500.,step=25.)
+            wc=field.number_input("Водоцементное отношение В/Ц",
+                min_value=.1,max_value=1.,value=.45,step=.05)
         measured_ecm=(field.number_input("Измеренный Ecm, ГПа",
             min_value=5.,max_value=90.,value=35.,step=1.)
             if ecm_basis=="measured" else None)
-        if agg=="calcareous" and ecm_basis=="gravel_granite_upto40":
-            st.caption("Для карбонатного заполнителя потребуется указать "
-                       "доказанный модуль Ecm по испытанию.")
-    with c3:
-        coarse_pct=field.number_input("Объёмная доля крупного заполнителя, %",
-            min_value=1.,max_value=100.,value=40.,step=5.)
-        grain=field.number_input("Наибольшая крупность заполнителя, мм",
-            min_value=5.,max_value=80.,value=30.,step=5.)
-        cement=field.number_input("Расход цемента, кг/м³",
-            min_value=100.,max_value=800.,value=500.,step=25.)
-        wc=field.number_input("Водоцементное отношение В/Ц",
-            min_value=.1,max_value=1.,value=.45,step=.05)
-        relative_humidity=field.number_input("Относительная влажность среды, %",
-            min_value=1.,max_value=100.,value=44.,step=1.)
-        # User requested natural sand hidden and preset to Yes.
-        # Keep the provenance of this unverified assumption in source JSON.
-        natural_sand=True
-        moisture=field.number_input("Массовая влажность бетона, %",min_value=0.,max_value=3.,value=1.5,step=.1)
+    if agg=="calcareous" and ecm_basis=="gravel_granite_upto40":
+        st.caption("Для карбонатного заполнителя укажите подтверждённый Ecm "
+                   "в дополнительных параметрах бетона.")
+    natural_sand=True
     st.markdown("**Арматура**")
     sa,sb,sc=st.columns(3)
     with sa:
