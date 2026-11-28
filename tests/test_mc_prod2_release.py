@@ -1,0 +1,68 @@
+import unittest
+import json
+from pathlib import Path
+from rc_fire.integration import mc_prod2_release as r
+from test_mc_r3_reconciliation import inputs
+from test_mc_r2_reduced import KW
+from streamlit.testing.v1 import AppTest
+
+ROOT=Path(__file__).resolve().parents[1]
+OP=dict(required_minutes=45,end_minute=90,area_method="contour",creep_by_axis=KW["creep_by_axis"],action_contract=KW["action_contract"])
+class ReleaseTests(unittest.TestCase):
+    def test_limit_and_protection_separate(self):
+        c=inputs();c["sections"][1]["Mx_kNm"]=200.
+        q=r.calculate(c,**OP)
+        self.assertEqual(q["engineering_limit_interval_min"],[71,72])
+        self.assertEqual(q["engineering_status"],"ENGINEERING_CHECK_WITHIN_ONLY")
+        self.assertTrue(q["annex_l"]["protection_required"])
+        self.assertIn("PROTECTION_REQUIRED_NOT_MODELLED",q["blockers"])
+        self.assertFalse(q["normative_claim"]);self.assertIsNone(q["actual_t_R_minutes"])
+        self.assertEqual(q["input_sha256"],r.fingerprint(q["column"],q["options"]))
+        self.assertEqual(c["fire_minutes"],90.)
+        json.dumps(q,allow_nan=False)
+        print("MC_PROD2_LIMIT",json.dumps({k:q[k] for k in ("engineering_status","engineering_limit_interval_min","endpoint_refinement","blockers")}))
+    def test_scope_and_k27_no_fallback(self):
+        c=inputs();c["sections"][1]["My_kNm"]=1.
+        q=r.calculate(c,**OP)
+        self.assertEqual(q["engineering_status"],"ENGINEERING_CHECK_UNRESOLVED")
+        self.assertEqual(q["history"]["first_unknown_minute"],0)
+        q=r.calculate(inputs(),**{**OP,"area_method":"k27_cross"})
+        self.assertEqual(q["history"]["first_unknown_minute"],8)
+        self.assertIsNone(q["engineering_limit_interval_min"])
+        with self.assertRaises(ValueError):r.calculate(inputs(),**{**OP,"action_contract":{}})
+    def test_all_sections_and_no_implicit_zero(self):
+        c=inputs();q=r.extra_sections(c,"additional; 1,5; 100; 300; 0")
+        self.assertEqual(len(q["sections"]),3);self.assertEqual(len(c["sections"]),2)
+        for v in ("a; 1; 100; ; 0","a; 4; 100; 0; 0","a; 1; nan; 0; 0","top; 1; 100; 0; 0"):
+            with self.assertRaises(ValueError):r.extra_sections(c,v)
+        z=r.calculate(q,**OP)
+        self.assertEqual(z["engineering_status"],"MECHANICAL_LIMIT_NOT_SATISFIED")
+    def test_documented_inputs_do_not_override_method(self):
+        c=inputs();c["thermal_spec"]["moisture_mass_pct"]=2.5
+        q=r.calculate(c,**{**OP,"end_minute":45},project_source="synthetic test source",
+            sand_documented=True,moisture_source="synthetic measurement")
+        self.assertNotIn("NATURAL_SAND_ASSUMPTION",q["blockers"])
+        self.assertEqual(q["column"]["annex_l_spec"]["measured_Wc_kg_kg"],.025)
+        self.assertEqual(q["regulatory_status"],"NOT_ESTABLISHED")
+        self.assertFalse(q["production_admitted"])
+    def test_streamlit_default_and_real_result(self):
+        a=AppTest.from_file(str(ROOT/"streamlit_app.py"),default_timeout=120).run()
+        self.assertFalse(a.exception,repr(list(a.exception)))
+        self.assertEqual(next(x for x in a.radio if x.label=="Метод расчёта").value,"СП · инженерный метод")
+        self.assertFalse(any("SP-R.3" in x.label for x in a.expander))
+        for label,value in (("Nᶠⁱ, кН (сжатие положительно)","50"),("Mxᶠⁱ, кН·м","2"),("Myᶠⁱ, кН·м","0"),("φef,x по СП 5 (8.64)","0.2"),("φef,y по СП 5 (8.64)","0.4")):
+            next(x for x in a.text_input if x.label==label).set_value(value)
+        next(x for x in a.number_input if x.label=="Стержней по левой/правой грани").set_value(2)
+        next(x for x in a.number_input if x.label=="Горизонт определения предела, мин").set_value(30)
+        next(x for x in a.selectbox if x.label=="Требуемая огнестойкость").set_value(30)
+        next(x for x in a.checkbox if x.label.startswith("Подтверждаю готовые пожарные усилия")).set_value(True)
+        next(x for x in a.button if x.label=="Рассчитать огнестойкость").click().run()
+        self.assertFalse(a.exception,repr(list(a.exception)))
+        self.assertFalse(a.error,repr(list(a.error)))
+        q=a.session_state["mc_prod2_last_c1"]
+        self.assertEqual(q["engineering_status"],"ENGINEERING_CHECK_WITHIN_ONLY",q["history"])
+        self.assertTrue(any("Расчёт по СП" in x.value for x in a.subheader))
+        self.assertFalse(q["production_admitted"])
+        next(x for x in a.text_input if x.label=="Nᶠⁱ, кН (сжатие положительно)").set_value("")
+        next(x for x in a.button if x.label=="Рассчитать огнестойкость").click().run()
+        self.assertTrue(a.error);self.assertNotIn("mc_prod2_last_c1",a.session_state)
