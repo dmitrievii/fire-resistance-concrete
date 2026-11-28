@@ -20,3 +20,10 @@ jobs:
       - run: python -m unittest discover -s tests -p test_r07_clean_streamlit.py -v
       - run: python -m unittest discover -s tests -p test_mc_r3_reconciliation.py -v
       - run: python -m unittest discover -s tests -p test_mc_r2_reduced.py -v
+      - run: python -m unittest discover -s tests -p test_r062_thermal.py -v
+      - run: python -m unittest discover -s tests -p test_r062_thermal_integration.py -v
+      - run: python -m unittest discover -s tests -p test_r068_by_annex_l.py -v
+      - run: python -m unittest discover -s tests -p test_r069b_critical_isotherm.py -v
+      - run: python -m unittest discover -s tests -p test_r07_public_workflow.py -v
+      - run: python -m unittest discover -s tests -p test_r074_temperature_load_history.py -v
+      - run: python -m unittest discover -s tests -p test_r075_bounded_utilisation.py -v
