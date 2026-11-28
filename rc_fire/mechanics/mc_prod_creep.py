@@ -76,10 +76,16 @@ def automatic(*,b_mm,h_mm,rh,concrete_class,consistency,age_days=28.,cement="N",
     j=C_CLASSES.index(concrete_class);fck=float(FCK[j]);fcm=float(FCM[j])
     if not 12<=fck<=50:raise ValueError("Ползучесть: обычный тяжёлый бетон до C50/60")
     u=2*(b+h)*frac;h0=2*b*h/u
-    if 50<=rh<=80 and 100<=h0<=1000 and AGE[cement][0]<=age<=AGE[cement][-1]:
-        detail=table65(age,cement,h0,rh,fck,consistency)
+    # Table 6.5 dry/wet reference conditions; 6.1.4.4 permits RH 40..100%.
+    # Representative endpoints outside the grid are engineering choices,
+    # not extrapolation or guaranteed conservative bounds.
+    if 100<=h0<=1000 and AGE[cement][0]<=age<=AGE[cement][-1]:
+        reference_rh=min(80.,max(50.,rh))
+        detail=table65(age,cement,h0,reference_rh,fck,consistency)
+        detail.update(table_reference_rh_pct=reference_rh,
+            humidity_treatment=("dry_reference_50" if rh<50 else "wet_reference_80" if rh>80 else "within_table_grid"))
     else:
-        detail=annex_b(age,cement,h0,rh,fcm)
+        raise ValueError("Размер h0 или возраст вне таблицы 6.5; приложение В.3 требует отдельного согласования (напечатанный числитель 18 даёт существенно более высокую ползучесть). Задайте обоснованный коэффициент вручную.")
     phi=detail["phi_infty"]
     # Ratio is supplied explicitly, not derived from fire actions. 1.0
     # is the user-editable engineering scenario, not a normative bound.
