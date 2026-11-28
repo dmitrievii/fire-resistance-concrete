@@ -312,18 +312,20 @@ with (nullcontext() if engineering_mode else st.form(f"column_fire_design_v07_{c
         if count_key not in st.session_state:st.session_state[count_key]=1
         ns=int(st.session_state[count_key])
         section_inputs=[]
+        # Single compact table-like subsection, stable per-row widget keys.
+        head=st.columns([.55,1,1,1,1])
+        for col,label in zip(head,("№","z, м","N, кН","My, кН·м","Mz, кН·м")):col.markdown("**"+label+"**")
         for j in range(ns):
-            with st.container(border=True):
-                st.markdown(f"**Сечение {j+1}**")
-                p,n,m1,m2=st.columns(4)
-                sk=f"mc_hf2_{cid}_{j}"
-                with p:station=st.number_input("z, м",min_value=0.,max_value=float(length),
-                    value=float(length)/2 if j==0 else float(length),step=.1,key=sk+"_z")
-                with n:force=st.number_input("N, кН",value=None,step=1.,key=sk+"_N",placeholder="Введите N")
-                with m1:m_y=st.number_input("My, кН·м",value=0.,step=1.,key=sk+"_My")
-                with m2:m_z=st.number_input("Mz, кН·м",value=0.,step=1.,key=sk+"_Mz")
-                section_inputs.append({"id":f"s{j+1}","name":f"Сечение {j+1}","z_m":station,
-                    "N_kN":force,"Mx_kNm":m_y,"My_kNm":m_z})
+            idx,p,n,m1,m2=st.columns([.55,1,1,1,1])
+            idx.write(str(j+1))
+            sk=f"mc_hf2_{cid}_{j}"
+            with p:station=st.number_input("z, м",min_value=0.,max_value=float(length),
+                value=float(length)/2 if j==0 else float(length),step=.1,key=sk+"_z",label_visibility="collapsed")
+            with n:force=st.number_input("N, кН",value=None,step=1.,key=sk+"_N",placeholder="Введите N",label_visibility="collapsed")
+            with m1:m_y=st.number_input("My, кН·м",value=0.,step=1.,key=sk+"_My",label_visibility="collapsed")
+            with m2:m_z=st.number_input("Mz, кН·м",value=0.,step=1.,key=sk+"_Mz",label_visibility="collapsed")
+            section_inputs.append({"id":f"s{j+1}","name":f"Сечение {j+1}","z_m":station,
+                "N_kN":force,"Mx_kNm":m_y,"My_kNm":m_z})
         p,m=st.columns(2)
         with p:st.button("+ Добавить сечение",key=f"mc_add_{cid}",disabled=ns>=30,
             on_click=lambda:st.session_state.update({count_key:min(30,ns+1)}))
@@ -477,7 +479,12 @@ if engineering_mode:
     mc_record=st.session_state.get(f"mc_prod2_last_{cid}")
     if mc_record:
         st.caption("Результат последнего отправленного набора данных. После изменения исходных данных повторите расчёт.")
-        render_mc_prod2(st,mc_record)
+        render_mc_prod2(st,mc_record,cid=cid)
+        from multicolumn_r05.mc_prod_report import create_report
+        all_reports=[st.session_state.get(f'mc_prod2_last_{i}') for i in column_ids]
+        missing=['К'+i[1:] for i,r in zip(column_ids,all_reports) if r is None]
+        from multicolumn_r05.mc_prod2_ui import render_report_downloads
+        render_report_downloads(st,mc_record,[r for r in all_reports if r is not None],missing,cid,create_report)
     else:
         st.info("Введите исходные данные и нажмите «Рассчитать огнестойкость».")
     st.stop()

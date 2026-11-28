@@ -83,6 +83,9 @@ class ReleaseTests(unittest.TestCase):
         q=a.session_state["mc_prod2_last_c1"]
         self.assertEqual(q["engineering_status"],"ENGINEERING_CHECK_WITHIN_ONLY",q["history"])
         self.assertTrue(any("Расчёт по СП" in x.value for x in a.subheader))
+        self.assertTrue(any("Температурное поле сечения" in x.value for x in a.subheader))
+        self.assertGreaterEqual(len(a.get("plotly_chart")),3)
+        self.assertTrue(any(x.label=="Сформировать отчёт" for x in a.button))
         self.assertFalse(q["production_admitted"])
         self.assertEqual(q["column"]["steel_grade"],"S400")
         self.assertEqual(q["column"]["sections"][0]["My_kNm"],0.)
@@ -128,3 +131,28 @@ class AutomaticCreepTests(unittest.TestCase):
         self.assertEqual(automatic(**k,open_perimeter_fraction=.5)["h0_mm"],600.)
         for changes in ({"rh":39},{"age_days":0},{"ratio_y":-1},{"open_perimeter_fraction":0},{"age_days":366},{"open_perimeter_fraction":.1}):
             with self.assertRaises(ValueError):automatic(**{**k,**changes})
+
+class OutputTests(unittest.TestCase):
+    def test_temperature_and_original_report(self):
+        import io
+        from zipfile import ZipFile
+        from docx import Document
+        from rc_fire.integration.mc_prod_thermal_output import field,history
+        from multicolumn_r05.mc_prod_report import create_report,MASTER
+        q=r.calculate(inputs(),**{**OP,"required_minutes":30,"end_minute":30})
+        c=q["column"];f=field(c,30)
+        by={b["id"]:b["T_C"] for b in f["bars"]}
+        for b in q["required_snapshot"]["bars"]:self.assertAlmostEqual(by[b["id"]],b["T_C"],places=9)
+        rows=history(c,30)
+        self.assertEqual(len(rows),31);self.assertEqual(rows[0]["centre_C"],20.)
+        self.assertEqual(rows[-1]["bars_C"],by)
+        data=create_report([q],missing=["К2"])
+        with ZipFile(MASTER) as src,ZipFile(io.BytesIO(data)) as dst:
+            for name in src.namelist():
+                if name.startswith(("word/footer","word/header")) and name.endswith(".xml"):self.assertEqual(src.read(name),dst.read(name))
+        d=Document(io.BytesIO(data))
+        text=" ".join(p.text for p in d.paragraphs)
+        self.assertIn("Теплотехнический расчёт",text)
+        self.assertIn("Нормативное соответствие R не установлено",text)
+        self.assertGreaterEqual(len(d.inline_shapes),3)
+        self.assertTrue(any("К2" in cell.text for table in d.tables for row in table.rows for cell in row.cells))
