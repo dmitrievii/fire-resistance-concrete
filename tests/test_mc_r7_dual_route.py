@@ -34,6 +34,15 @@ class TestMC7(unittest.TestCase):
             d=np.eye(3)[i]*1e-8
             fd=(s.force_and_tangent(q+d)[0]-s.force_and_tangent(q-d)[0])/2e-8
             np.testing.assert_allclose(fd,J[:,i],rtol=2e-6,atol=.01)
+    def test_exact_initial_and_real_subambient_rejected(self):
+        field=m.snapshot(self.h,0)
+        for x in np.linspace(0,600,17):
+            for y in np.linspace(0,600,17):
+                self.assertEqual(m.sample_tkp_temperature(field,float(x),float(y)),20.)
+        bad=copy.deepcopy(field);bad["snapshot"]["grid_temperature_C"]=[[19.9]*16 for _ in range(16)]
+        c=copy.deepcopy(self.c);c["fire_minutes"]=0
+        with self.assertRaises(ValueError):m.NetTKP(c,bad,16,"hot_rolled","B")
+
     def test_practical_history_and_heat_conservation(self):
         rows=[]
         for t in self.times:
