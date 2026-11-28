@@ -99,6 +99,8 @@ class PublicCalculatorScreen(unittest.TestCase):
         app=AppTest.from_file(str(ROOT/"streamlit_app.py"),
                               default_timeout=180).run()
         self.assertFalse(app.exception)
+        next(x for x in app.radio if x.label=="Метод расчёта").set_value("Исследовательские расчёты (архив)").run()
+        self.assertFalse(app.exception)
         def set_text(label,value):
             next(x for x in app.text_input if x.label==label).set_value(value)
         set_text("Nᶠⁱ, кН (сжатие положительно)","50")

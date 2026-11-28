@@ -17,6 +17,8 @@ import streamlit as st
 from multicolumn_r05.project_model import new_column
 from multicolumn_r05.section_preview import make_section_figure
 from rc_fire.integration.r07_inputs import make_column,perimeter_bars
+from rc_fire.integration.mc_prod2_release import calculate as mc_calculate, extra_sections
+from multicolumn_r05.mc_prod2_ui import render as render_mc_prod2
 from rc_fire.integration.r07_public import (
     fire_assessment,PublicFireInputError)
 from rc_fire.mechanics.action_capacity import WITHIN,EXCEEDED,UNKNOWN
@@ -112,11 +114,12 @@ class _Fields:
 
 
 field=_Fields()
+engineering_mode=st.sidebar.radio("Метод расчёта",("СП · инженерный метод","Исследовательские расчёты (архив)"),key="mc_prod2_method")=="СП · инженерный метод"
 st.title("Расчёт огнестойкости железобетонной колонны")
 st.caption("Выбрана колонна: К"+cid[1:])
 st.caption(
-    "Беларусь · СП 2.02.05-2026 · СП 5.03.01-2020 · "
-    "ТКП EN 1992-1-2-2009 с национальным приложением")
+    "Беларусь · СП 2.02.05-2026 · СП 5.03.01-2020" if engineering_mode else
+    "Архив · ТКП EN 1992-1-2-2009 · исследовательские расчёты")
 st.write(
     "Введите геометрию и материалы колонны, затем пожарные усилия и "
     "требуемую продолжительность. Все расчёты выполняются по фактически "
@@ -152,7 +155,7 @@ with st.form(f"column_fire_design_v07_{cid}",clear_on_submit=False):
             min_value=2,max_value=20,value=3,step=1)
     with n2:
         count_y=field.number_input("Стержней по левой/правой грани",
-            min_value=2,max_value=20,value=3,step=1)
+            min_value=2,max_value=20,value=2 if engineering_mode else 3,step=1)
     manual=field.checkbox(
         "Указать координаты отдельных стержней вместо равномерной схемы",
         value=False)
@@ -257,8 +260,8 @@ with st.form(f"column_fire_design_v07_{cid}",clear_on_submit=False):
         ):
             st.markdown("**"+heading+"**")
             st.write(BELARUS_ANNEX_L_SOURCE_HELP[source_key])
-        st.caption("Теплотехническое поле ниже рассчитывается по ТКП EN "
-                   "1992-1-2, а не по ранее применявшемуся приложению К.")
+        st.caption("Инженерный режим: приложение К СП, формула К.1 при 450 °C с введённой массовой влажностью. "
+                   "В архиве доступна прежняя тепловая модель.")
 
     st.divider()
     st.subheader("3. Пожар и действующие усилия")
@@ -290,9 +293,27 @@ with st.form(f"column_fire_design_v07_{cid}",clear_on_submit=False):
     st.caption("Для подтверждения огнестойкости всей колонны также "
                "необходима согласованная схема усилий по её длине и закрепления. "
                "Введённые моменты относятся к одному расчётному сечению.")
+    if engineering_mode:
+        st.caption("Метод §8.2.21: симметричное сечение, два крайних слоя арматуры, одна плоскость изгиба, четырёхсторонний нагрев. Одновременный двухосный изгиб не допускается.")
+        area_choice=field.selectbox("Геометрия редуцирования",("contour","k27_cross"),
+            format_func=lambda x:"Критическая изотерма · контур" if x=="contour" else "К.27 · равноплощадный крест (сопоставление)")
+        horizon=field.number_input("Горизонт определения предела, мин",min_value=30,max_value=240,value=120,step=5,
+            help="Расчёт до максимума горизонта и требуемого времени, целые минуты.")
+        ca,cb=st.columns(2)
+        with ca:phi_x=field.text_input("φef,x по СП 5 (8.64)",value="",help="Укажите подтверждённое значение, в том числе 0 при обосновании.")
+        with cb:phi_y=field.text_input("φef,y по СП 5 (8.64)",value="")
+        extra=st.text_area("Дополнительные расчётные сечения (необязательно)",value="",key=f"mc_prod2_sections_{cid}",
+            placeholder="верх; 3; 100; 5; 0",help="Строка: ID; z [м]; N [кН]; Mx [кН·м]; My [кН·м]. Центр задан выше. Все критические сечения должны быть учтены.")
+        contract_ok=field.checkbox("Подтверждаю готовые пожарные усилия первого порядка, несовершенства, расчётные длины, все критические сечения и равномерный нагрев по длине",value=False)
+        project_source=field.text_input("Источник расчётной схемы, усилий и φef",value="")
+        sand_documented=field.checkbox("Природный песок подтверждён документацией",value=False)
+        moisture_source=field.text_input("Источник измеренной массовой влажности (если имеется)",value="",help="При заполнении ранее введённая массовая влажность применяется и в приложении Л.")
+        st.caption("Результат — инженерная проверка, не автоматическое нормативное заключение. Ветвь не подменяет двухосный расчёт.")
     run=st.form_submit_button("Рассчитать огнестойкость",type="primary",
                                use_container_width=True)
 
+if run and engineering_mode:
+    st.session_state.pop(f"mc_prod2_last_{cid}",None)
 if run:
     try:
         # Empty loads remain truly missing; zero must be typed explicitly.
@@ -327,14 +348,29 @@ if run:
             "My_kNm":needed(my_txt,"My"),
         }
         column=make_column(physical)
-        with st.spinner("Рассчитываются прогрев, температурные деформации и работа сечения во времени"):
-            result=fire_assessment(
-                column,required_minutes=float(required),
-                steel_route=steel_route,ductility_class=duct,
-                moisture_mass_pct=float(moisture),
-                grid=12,dt_minutes=5.,assess_member=False)
-        st.session_state[f"r07_last_public_result_{cid}"]={
-            "column":column,"result":result}
+        if engineering_mode:
+            # K.1 table diffusivity assumes its own moisture. The public form
+            # supplies a different physical moisture, so use the source formula.
+            column["thermal_spec"]["a_red_mode"]="formula_K1_450C"
+            column=extra_sections(column,extra)
+            from rc_fire.integration.mc_r2_reduced import CONTRACT
+            if sand_documented:
+                column["source_assumptions"]["natural_sand"]="user_documented"
+            with st.spinner("Инженерный расчёт по СП, шаг 1 мин"):
+                result=mc_calculate(column,required_minutes=int(required),end_minute=max(int(required),int(horizon)),
+                    area_method=area_choice,creep_by_axis={"x":needed(phi_x,"φef,x"),"y":needed(phi_y,"φef,y")},
+                    action_contract={k:contract_ok for k in CONTRACT},project_source=project_source,
+                    sand_documented=sand_documented,moisture_source=moisture_source)
+            st.session_state[f"mc_prod2_last_{cid}"]=result
+        else:
+            with st.spinner("Рассчитываются прогрев, температурные деформации и работа сечения во времени"):
+                result=fire_assessment(
+                    column,required_minutes=float(required),
+                    steel_route=steel_route,ductility_class=duct,
+                    moisture_mass_pct=float(moisture),
+                    grid=12,dt_minutes=5.,assess_member=False)
+            st.session_state[f"r07_last_public_result_{cid}"]={
+                "column":column,"result":result}
     except (ValueError,TypeError,KeyError,
             PublicFireInputError) as exc:
         st.error("Не удалось выполнить расчёт: "+str(exc))
@@ -343,6 +379,15 @@ if run:
         st.error("Расчёт остановлен. Нормативный результат не сформирован: "
                  +type(exc).__name__+": "+str(exc))
         st.session_state.pop(f"r07_last_public_result_{cid}",None)
+
+if engineering_mode:
+    mc_record=st.session_state.get(f"mc_prod2_last_{cid}")
+    if mc_record:
+        st.caption("Результат последнего отправленного набора данных. После изменения исходных данных повторите расчёт.")
+        render_mc_prod2(st,mc_record)
+    else:
+        st.info("Введите исходные данные и нажмите «Рассчитать огнестойкость».")
+    st.stop()
 
 record=st.session_state.get(f"r07_last_public_result_{cid}")
 if record:
