@@ -346,7 +346,7 @@ with (nullcontext() if engineering_mode else st.form(f"column_fire_design_v07_{c
                     creep_data.update(detail)
                     phi_values=detail["creep_by_axis"]
                     st.write(f"h₀ = {detail['h0_mm']:.1f} мм; φ(∞,t₀) = {detail['phi_infty']:.3f}")
-                    st.caption("Таблица 6.5, интерполяция" if detail["method"]=="SP5_TABLE_6_5" else "Приложение В · 50 лет (вне сетки таблицы 6.5)")
+                    st.caption(f"Таблица 6.5 · RH среды {relative_humidity:g} %, расчётное RH таблицы {detail['table_reference_rh_pct']:g} %. Между узлами — линейная интерполяция; за пределами 50–80 % — условная сухая/влажная категория.")
                 except (ValueError,TypeError,ArithmeticError) as exc:
                     creep_error=str(exc);phi_values=None
                     st.warning(creep_error)
