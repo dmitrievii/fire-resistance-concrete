@@ -48,7 +48,12 @@ class ReleaseTests(unittest.TestCase):
     def test_streamlit_default_and_real_result(self):
         a=AppTest.from_file(str(ROOT/"streamlit_app.py"),default_timeout=120).run()
         self.assertFalse(a.exception,repr(list(a.exception)))
-        self.assertEqual(next(x for x in a.radio if x.label=="Метод расчёта").value,"СП · инженерный метод")
+        self.assertFalse(any(x.label=="Метод расчёта" for x in a.radio))
+        self.assertFalse(any("архив" in x.value.lower() for x in a.get("caption")))
+        a.session_state["mc_prod2_method"]="Исследовательские расчёты (архив)"
+        a.run()
+        self.assertFalse(a.exception)
+        self.assertFalse(any(x.label=="Метод расчёта" for x in a.radio))
         self.assertFalse(any("SP-R.3" in x.label for x in a.expander))
         for label,value in (("Nᶠⁱ, кН (сжатие положительно)","50"),("Mxᶠⁱ, кН·м","2"),("Myᶠⁱ, кН·м","0"),("φef,x по СП 5 (8.64)","0.2"),("φef,y по СП 5 (8.64)","0.4")):
             next(x for x in a.text_input if x.label==label).set_value(value)

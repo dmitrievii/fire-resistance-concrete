@@ -11,6 +11,7 @@ failure model and source qualification have been completed.
 from __future__ import annotations
 
 import json
+import os
 import pandas as pd
 import streamlit as st
 
@@ -114,7 +115,9 @@ class _Fields:
 
 
 field=_Fields()
-engineering_mode=st.sidebar.radio("Метод расчёта",("СП · инженерный метод","Исследовательские расчёты (архив)"),key="mc_prod2_method")=="СП · инженерный метод"
+# The archive is retained for internal reproduction only; never selectable
+# from a public browser session. Default and ordinary deployment: direct SP.
+engineering_mode=os.environ.get("RC_FIRE_INTERNAL_ARCHIVE")!="1"
 st.title("Расчёт огнестойкости железобетонной колонны")
 st.caption("Выбрана колонна: К"+cid[1:])
 st.caption(
@@ -261,7 +264,7 @@ with st.form(f"column_fire_design_v07_{cid}",clear_on_submit=False):
             st.markdown("**"+heading+"**")
             st.write(BELARUS_ANNEX_L_SOURCE_HELP[source_key])
         st.caption("Инженерный режим: приложение К СП, формула К.1 при 450 °C с введённой массовой влажностью. "
-                   "В архиве доступна прежняя тепловая модель.")
+                   "")
 
     st.divider()
     st.subheader("3. Пожар и действующие усилия")

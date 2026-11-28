@@ -1,6 +1,7 @@
 """R0.7 Streamlit public UX acceptance, distinct from preserved R0.5–D4 tests."""
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 try:
     from streamlit.testing.v1 import AppTest
 except ImportError:
@@ -19,7 +20,7 @@ class PublicCalculatorScreen(unittest.TestCase):
         self.assertTrue(any("Геометрия и армирование" in x for x in subs))
         self.assertTrue(any("Материалы" in x for x in subs))
         self.assertTrue(any("Пожар и действующие усилия" in x for x in subs))
-        self.assertFalse(any(item.label=="Разделы" for item in app.radio))
+        self.assertFalse(any(item.label in ("Разделы","Метод расчёта") for item in app.radio))
         self.assertFalse(any("R0.6.9D" in item.label for item in app.expander))
         self.assertTrue(any("Производ" in item.label or
                             "Изготовление арматуры" in item.label
@@ -93,14 +94,14 @@ class PublicCalculatorScreen(unittest.TestCase):
                       "Mxᶠⁱ, кН·м","Требуемая огнестойкость"):
             self.assertIn('"'+label+'":',script)
 
+    @patch.dict("os.environ",{"RC_FIRE_INTERNAL_ARCHIVE":"1"})
     def test_real_public_results_render_rod_temperatures_and_strength_sections(self):
         # UI smoke for the actual result path, which the static input tests
         # cannot cover. R30 is the shortest supported fire duration.
         app=AppTest.from_file(str(ROOT/"streamlit_app.py"),
                               default_timeout=180).run()
         self.assertFalse(app.exception)
-        next(x for x in app.radio if x.label=="Метод расчёта").set_value("Исследовательские расчёты (архив)").run()
-        self.assertFalse(app.exception)
+        self.assertFalse(any(x.label=="Метод расчёта" for x in app.radio))
         def set_text(label,value):
             next(x for x in app.text_input if x.label==label).set_value(value)
         set_text("Nᶠⁱ, кН (сжатие положительно)","50")
