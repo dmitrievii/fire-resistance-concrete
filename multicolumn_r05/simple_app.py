@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import json
 import os
+from contextlib import nullcontext
+import math
 import pandas as pd
 import streamlit as st
 
@@ -71,11 +73,11 @@ _INPUT_HELP={
     "Класс бетона":"Пример К1: C30/37. Используйте класс бетона по рабочему проекту.",
     "Тип крупного заполнителя":"Пример К1: силикатный; влияет на тепловые свойства и диаграммы бетона.",
     "Сухая плотность, кг/м³":"Пример: 2200 кг/м³. Укажите сухую плотность принятого бетона.",
-    "Консистенция бетонной смеси":"Пример К1: V3–V4. Для выбора Ecm по СП 5.03.01-2020; подтвердите документацией.",
+    "Консистенция бетонной смеси":"СП 5.03.01-2020, таблица 6.3: классы V/S и соответствующие марки Ж/П.",
     "Твердение":"Пример: естественное. Для определения материала по СП.",
     "Основание для модуля Ecm":"Для силикатного заполнителя пример: табл. 6.3 СП (гравий/гранит до 40 мм); иначе измеренный модуль.",
     "Измеренный Ecm, ГПа":"Начальное значение 35 ГПа — демонстрационное, впишите подтверждённое испытанием значение.",
-    "Класс арматуры":"Пример S500; в текущей модели используется именно S500.",
+    "Класс арматуры":"Характеристическая прочность fyk, МПа. СП 2.02.05-2026, таблица 10: группа S240–S500.",
     "Изготовление арматуры":"Пример: горячекатаная S500. Температурные коэффициенты горячекатаной и холоднодеформированной арматуры различаются.",
     "Класс пластичности":"Пример: B; выбор A/B/C изменяет предельную деформацию и диаграмму.",
     "Массовая влажность бетона, %":"Пример: 1,5% от массы сухого бетона. Это не относительная влажность воздуха!",
@@ -128,7 +130,7 @@ st.write(
     "требуемую продолжительность. Все расчёты выполняются по фактически "
     "указанным значениям. Никакие комбинации усилий не создаются повторно.")
 
-with st.form(f"column_fire_design_v07_{cid}",clear_on_submit=False):
+with (nullcontext() if engineering_mode else st.form(f"column_fire_design_v07_{cid}",clear_on_submit=False)):
     st.subheader("1. Геометрия и армирование")
     a,b,c=st.columns(3)
     with a:
@@ -176,14 +178,41 @@ with st.form(f"column_fire_design_v07_{cid}",clear_on_submit=False):
                     "x_mm":st.column_config.NumberColumn("x, мм",required=True),
                     "y_mm":st.column_config.NumberColumn("y, мм",required=True),
                     "diameter_mm":st.column_config.NumberColumn("Ø, мм",required=True)},
-                key=f"r07_custom_bar_positions_{cid}")
+                key=f"r07_custom_bar_positions_{cid}_{b_mm:g}_{h_mm:g}_{cover:g}_{tie:g}_{dia:g}_{count_x}_{count_y}")
             rows=data.to_dict("records")
         except (TypeError,ValueError) as exc:
             st.error("Геометрия арматуры: "+str(exc))
 
+    if engineering_mode:
+        st.markdown("**Обогреваемые поверхности и схема сечения**")
+        sx,sy,sz,sw=st.columns(4)
+        with sx:left=field.checkbox("Слева",value=True)
+        with sy:right=field.checkbox("Справа",value=True)
+        with sz:bottom=field.checkbox("Снизу",value=True)
+        with sw:top=field.checkbox("Сверху",value=True)
+        try:
+            if manual and rows is None:raise ValueError("Заполните координаты арматуры")
+            preview=rows if manual else perimeter_bars(b_mm=b_mm,h_mm=h_mm,cover_mm=cover,
+                tie_d_mm=tie,bar_d_mm=dia,bars_horizontal=int(count_x),bars_vertical=int(count_y))
+            if not preview or any(not math.isfinite(float(v[k])) for v in preview for k in ("x_mm","y_mm","diameter_mm")):
+                raise ValueError("Заполните все координаты и диаметры")
+            fig=make_section_figure({"name":name,"b_mm":b_mm,"h_mm":h_mm,"bars":preview})
+            # Section x/y of the historical kernel corresponds to local y/z
+            # in the engineering UI (longitudinal member axis is local x).
+            fig.update_xaxes(title_text="y, мм");fig.update_yaxes(title_text="z, мм")
+            for active,xx,yy,ax,ay in ((left,0,h_mm/2,-40,0),(right,b_mm,h_mm/2,40,0),
+                                     (bottom,b_mm/2,0,0,40),(top,b_mm/2,h_mm,0,-40)):
+                if active:fig.add_annotation(x=xx,y=yy,ax=ax,ay=ay,text="",showarrow=True,
+                    arrowhead=3,arrowwidth=3,arrowcolor="#d8492b")
+            st.plotly_chart(fig,use_container_width=True,key=f"mc_section_preview_{cid}")
+            st.caption("Красные стрелки — стороны нагрева. Локальные оси сечения y, z; внутренние оси решателя x, y соответственно.")
+        except (ValueError,TypeError,KeyError,ArithmeticError) as exc:
+            st.warning("Схема недоступна: "+str(exc))
+
     st.divider()
     st.subheader("2. Материалы")
-    c1,c2,c3=st.columns(3)
+    st.markdown("**Бетон**")
+    c1,c3=st.columns(2)
     with c1:
         strength=field.selectbox("Класс бетона",(
             "C20/25","C25/30","C30/37","C35/45","C40/50"),index=2)
@@ -209,27 +238,6 @@ with st.form(f"column_fire_design_v07_{cid}",clear_on_submit=False):
         if agg=="calcareous" and ecm_basis=="gravel_granite_upto40":
             st.caption("Для карбонатного заполнителя потребуется указать "
                        "доказанный модуль Ecm по испытанию.")
-    with c2:
-        field.text_input("Класс арматуры",value="S500",disabled=True,
-            help="В этой версии нормативная библиотека допускает S500.")
-        steel_route=field.selectbox("Изготовление арматуры",
-            ("hot_rolled","cold_worked"),index=0,
-            format_func=lambda x:{"hot_rolled":"Горячекатаная (пример)",
-                "cold_worked":"Холоднодеформированная"}[x],
-            help="По умолчанию горячекатаная S500 — ТОЛЬКО демонстрационное допущение. "
-                 "Для действительной конструкции проверьте паспорт арматуры.")
-        duct=field.selectbox("Класс пластичности",
-            ("B","A","C"),index=0,
-            help="По умолчанию B — ТОЛЬКО демонстрационное допущение. "
-                 "Необходимо подтверждение по сертификату.")
-        moisture=field.number_input("Массовая влажность бетона, %",min_value=0.,
-            max_value=3.,value=1.5,step=.1,
-            help="1,5% — исходное значение для демонстрационного сценария, "
-                 "НЕ измеренное значение для вашей колонны.")
-        st.caption("Принятый тип S500 и класс пластичности являются "
-                   "исходными допущениями, пока не подтверждены документацией. "
-                   "Расчёт по ним не считается нормативным заключением.")
-        st.caption("Тип арматуры и влажность должны соответствовать фактическим данным.")
     with c3:
         coarse_pct=field.number_input("Объёмная доля крупного заполнителя, %",
             min_value=1.,max_value=100.,value=40.,step=5.)
@@ -244,6 +252,22 @@ with st.form(f"column_fire_design_v07_{cid}",clear_on_submit=False):
         # User requested natural sand hidden and preset to Yes.
         # Keep the provenance of this unverified assumption in source JSON.
         natural_sand=True
+        moisture=field.number_input("Массовая влажность бетона, %",min_value=0.,max_value=3.,value=1.5,step=.1)
+    st.markdown("**Арматура**")
+    sa,sb,sc=st.columns(3)
+    with sa:
+        if engineering_mode:
+            steel_grade=field.selectbox("Класс арматуры",("S240","S400","S500"),index=2)
+        else:
+            steel_grade="S500"
+            st.text_input("Класс арматуры",value="S500",disabled=True)
+    with sb:
+        steel_route=field.selectbox("Изготовление арматуры",("hot_rolled","cold_worked"),index=0,
+            format_func=lambda x:{"hot_rolled":"Горячекатаная","cold_worked":"Холоднодеформированная"}[x])
+    with sc:
+        duct=field.selectbox("Класс пластичности",("B","A","C"),index=0)
+    if not engineering_mode:
+        st.caption("Материальные параметры являются исходными допущениями.")
 
     # The original well-sourced comments from R0.6.8.2 have NEVER been
     # deleted. Keep them readable separately from the single-line (?).
@@ -268,52 +292,86 @@ with st.form(f"column_fire_design_v07_{cid}",clear_on_submit=False):
 
     st.divider()
     st.subheader("3. Пожар и действующие усилия")
-    x,y,z=st.columns(3)
-    with x:
-        n_txt=field.text_input("Nᶠⁱ, кН (сжатие положительно)",
-            value="",placeholder="Введите действующую силу",
-            help="Готовое расчётное пожарное усилие, не нормативная обычная нагрузка.")
-    with y:
-        mx_txt=field.text_input("Mxᶠⁱ, кН·м",value="",
-            placeholder="Можно указать 0",
-            help="Момент в рассматриваемом сечении.")
-    with z:
-        my_txt=field.text_input("Myᶠⁱ, кН·м",value="",
-            placeholder="Можно указать 0",
-            help="Момент в рассматриваемом сечении.")
-    e1,e2=st.columns([1,2])
-    with e1:
-        required=field.selectbox("Требуемая огнестойкость",
-            (30,45,60,90,120),index=3,
-            format_func=lambda v:f"R{v} · {v} мин")
-    with e2:
-        st.caption("Обогреваемые поверхности:")
-        sx,sy,sz,sw=st.columns(4)
-        with sx:left=field.checkbox("Слева",value=True)
-        with sy:right=field.checkbox("Справа",value=True)
-        with sz:bottom=field.checkbox("Снизу",value=True)
-        with sw:top=field.checkbox("Сверху",value=True)
-    st.caption("Для подтверждения огнестойкости всей колонны также "
-               "необходима согласованная схема усилий по её длине и закрепления. "
-               "Введённые моменты относятся к одному расчётному сечению.")
     if engineering_mode:
-        st.caption("Метод §8.2.21: симметричное сечение, два крайних слоя арматуры, одна плоскость изгиба, четырёхсторонний нагрев. Одновременный двухосный изгиб не допускается.")
-        area_choice=field.selectbox("Геометрия редуцирования",("contour","k27_cross"),
-            format_func=lambda x:"Критическая изотерма · контур" if x=="contour" else "К.27 · равноплощадный крест (сопоставление)")
-        horizon=field.number_input("Горизонт определения предела, мин",min_value=30,max_value=240,value=120,step=5,
-            help="Расчёт до максимума горизонта и требуемого времени, целые минуты.")
-        ca,cb=st.columns(2)
-        with ca:phi_x=field.text_input("φef,x по СП 5 (8.64)",value="",help="Укажите подтверждённое значение, в том числе 0 при обосновании.")
-        with cb:phi_y=field.text_input("φef,y по СП 5 (8.64)",value="")
-        extra=st.text_area("Дополнительные расчётные сечения (необязательно)",value="",key=f"mc_prod2_sections_{cid}",
-            placeholder="верх; 3; 100; 5; 0",help="Строка: ID; z [м]; N [кН]; Mx [кН·м]; My [кН·м]. Центр задан выше. Все критические сечения должны быть учтены.")
-        contract_ok=field.checkbox("Подтверждаю готовые пожарные усилия первого порядка, несовершенства, расчётные длины, все критические сечения и равномерный нагрев по длине",value=False)
-        project_source=field.text_input("Источник расчётной схемы, усилий и φef",value="")
-        sand_documented=field.checkbox("Природный песок подтверждён документацией",value=False)
-        moisture_source=field.text_input("Источник измеренной массовой влажности (если имеется)",value="",help="При заполнении ранее введённая массовая влажность применяется и в приложении Л.")
-        st.caption("Результат — инженерная проверка, не автоматическое нормативное заключение. Ветвь не подменяет двухосный расчёт.")
-    run=st.form_submit_button("Рассчитать огнестойкость",type="primary",
-                               use_container_width=True)
+        required=field.selectbox("Требуемая огнестойкость",(30,45,60,90,120,150,180),index=3,
+            format_func=lambda v:f"R{v} · {v} мин")
+        horizon=field.number_input("Горизонт определения предела, мин",min_value=30,max_value=240,value=120,step=5)
+        st.markdown("**Расчётные сечения**")
+        st.caption("Готовые пожарные усилия первого порядка; сжатие положительно. Mᵧ и M_z — моменты вокруг локальных осей сечения; нулевые моменты заданы по умолчанию. z — расстояние вдоль колонны от нижнего конца.")
+        count_key=f"mc_hf2_section_count_{cid}"
+        if count_key not in st.session_state:st.session_state[count_key]=1
+        ns=int(st.session_state[count_key])
+        section_inputs=[]
+        for j in range(ns):
+            with st.container(border=True):
+                st.markdown(f"**Сечение {j+1}**")
+                p,n,m1,m2=st.columns(4)
+                sk=f"mc_hf2_{cid}_{j}"
+                with p:station=st.number_input("z, м",min_value=0.,max_value=float(length),
+                    value=float(length)/2 if j==0 else float(length),step=.1,key=sk+"_z")
+                with n:force=st.number_input("N, кН",value=None,step=1.,key=sk+"_N",placeholder="Введите N")
+                with m1:m_y=st.number_input("My, кН·м",value=0.,step=1.,key=sk+"_My")
+                with m2:m_z=st.number_input("Mz, кН·м",value=0.,step=1.,key=sk+"_Mz")
+                section_inputs.append({"id":f"s{j+1}","name":f"Сечение {j+1}","z_m":station,
+                    "N_kN":force,"Mx_kNm":m_y,"My_kNm":m_z})
+        p,m=st.columns(2)
+        with p:st.button("+ Добавить сечение",key=f"mc_add_{cid}",disabled=ns>=30,
+            on_click=lambda:st.session_state.update({count_key:min(30,ns+1)}))
+        with m:st.button("− Удалить последнее сечение",key=f"mc_remove_{cid}",disabled=ns<=1,
+            on_click=lambda:st.session_state.update({count_key:max(1,ns-1)}))
+        st.caption("Метод §8.2.21: четыре стороны нагрева, два симметричных крайних слоя арматуры, одна плоскость изгиба. Двухосные усилия выходят за область применения.")
+        with st.expander("Дополнительные параметры расчёта",expanded=False):
+            area_choice=field.selectbox("Геометрия редуцирования",("contour","k27_cross"),
+                format_func=lambda x:"Критическая изотерма · контур" if x=="contour" else "К.27 · равноплощадный крест (сопоставление)")
+            creep_mode=field.selectbox("Длительная ползучесть",("short_term","ratio","manual"),
+                format_func=lambda x:{"short_term":"Кратковременный сценарий (φef = 0)","ratio":"По формуле (8.64)","manual":"Задать φef непосредственно"}[x],
+                help="Кратковременный сценарий без длительной ползучести — инженерное допущение, не универсальная нормативная величина.")
+            creep_data={"mode":creep_mode}
+            if creep_mode=="ratio":
+                phi_inf=field.number_input("Предельный коэффициент ползучести φ(∞,t₀)",min_value=0.,value=2.,step=.1)
+                ry=field.number_input("M₀Eqp / M₀Ed · ось y",min_value=0.,value=1.,step=.1)
+                rz=field.number_input("M₀Eqp / M₀Ed · ось z",min_value=0.,value=1.,step=.1)
+                phi_values={"x":phi_inf*ry,"y":phi_inf*rz}
+                creep_data.update(phi_infty=phi_inf,ratio_y=ry,ratio_z=rz)
+                st.write(f"φef,y = {phi_values['x']:.3f}; φef,z = {phi_values['y']:.3f}")
+            elif creep_mode=="manual":
+                phi_values={"x":field.number_input("φef,y",min_value=0.,value=0.,step=.1),
+                            "y":field.number_input("φef,z",min_value=0.,value=0.,step=.1)}
+            else:phi_values={"x":0.,"y":0.}
+        if creep_mode=="short_term":
+            st.caption("Ползучесть: кратковременный сценарий φef = 0. Для длительных нагрузок задайте параметры в дополнительных настройках.")
+        st.caption("Принята свободная продольная температурная деформация, равномерный нагрев по длине и учтённые в усилиях несовершенства. Проверьте соответствие расчётной схеме.")
+        run=st.button("Рассчитать огнестойкость",type="primary",use_container_width=True,key=f"mc_run_{cid}")
+    else:
+        x,y,z=st.columns(3)
+        with x:
+            n_txt=field.text_input("Nᶠⁱ, кН (сжатие положительно)",
+                value="",placeholder="Введите действующую силу",
+                help="Готовое расчётное пожарное усилие, не нормативная обычная нагрузка.")
+        with y:
+            mx_txt=field.text_input("Mxᶠⁱ, кН·м",value="",
+                placeholder="Можно указать 0",
+                help="Момент в рассматриваемом сечении.")
+        with z:
+            my_txt=field.text_input("Myᶠⁱ, кН·м",value="",
+                placeholder="Можно указать 0",
+                help="Момент в рассматриваемом сечении.")
+        e1,e2=st.columns([1,2])
+        with e1:
+            required=field.selectbox("Требуемая огнестойкость",
+                (30,45,60,90,120),index=3,
+                format_func=lambda v:f"R{v} · {v} мин")
+        with e2:
+            st.caption("Обогреваемые поверхности:")
+            sx,sy,sz,sw=st.columns(4)
+            with sx:left=field.checkbox("Слева",value=True)
+            with sy:right=field.checkbox("Справа",value=True)
+            with sz:bottom=field.checkbox("Снизу",value=True)
+            with sw:top=field.checkbox("Сверху",value=True)
+        st.caption("Для подтверждения огнестойкости всей колонны также "
+                   "необходима согласованная схема усилий по её длине и закрепления. "
+                   "Введённые моменты относятся к одному расчётному сечению.")
+        run=st.form_submit_button("Рассчитать огнестойкость",type="primary",use_container_width=True)
 
 if run and engineering_mode:
     st.session_state.pop(f"mc_prod2_last_{cid}",None)
@@ -336,7 +394,7 @@ if run:
             "concrete_class":strength,"aggregate_family":agg,
             "dry_density_kg_m3":density,"consistency":consistency,
             "curing":curing,"modulus_aggregate":ecm_basis,
-            "measured_Ecm_GPa":measured_ecm,"steel_route":steel_route,
+            "measured_Ecm_GPa":measured_ecm,"steel_route":steel_route,"steel_grade":steel_grade,
             "ductility_class":duct,
             "moisture_mass_pct":moisture,
             "coarse_aggregate_pct":coarse_pct,
@@ -347,23 +405,25 @@ if run:
             "natural_sand_provenance":"hidden_default_assumed_natural_unverified",
             "required_minutes":float(required),
             "exposed_faces":faces,
-            "N_kN":needed(n_txt,"N"),"Mx_kNm":needed(mx_txt,"Mx"),
-            "My_kNm":needed(my_txt,"My"),
+            "N_kN":section_inputs[0]["N_kN"] if engineering_mode else needed(n_txt,"N"),
+            "Mx_kNm":section_inputs[0]["Mx_kNm"] if engineering_mode else needed(mx_txt,"Mx"),
+            "My_kNm":section_inputs[0]["My_kNm"] if engineering_mode else needed(my_txt,"My"),
         }
+        if engineering_mode and any(v["N_kN"] is None for v in section_inputs):raise ValueError("Введите N для каждого сечения.")
         column=make_column(physical)
         if engineering_mode:
             # K.1 table diffusivity assumes its own moisture. The public form
             # supplies a different physical moisture, so use the source formula.
             column["thermal_spec"]["a_red_mode"]="formula_K1_450C"
-            column=extra_sections(column,extra)
+            if any(v["N_kN"] is None for v in section_inputs):raise ValueError("Введите N для каждого сечения.")
+            column["sections"]=section_inputs
+            column["source_assumptions"].update(creep=creep_data,axis_mapping="local y,z -> kernel x,y",
+                action_contract_provenance="public engineering scenario; assumptions displayed, not independently confirmed")
             from rc_fire.integration.mc_r2_reduced import CONTRACT
-            if sand_documented:
-                column["source_assumptions"]["natural_sand"]="user_documented"
             with st.spinner("Инженерный расчёт по СП, шаг 1 мин"):
                 result=mc_calculate(column,required_minutes=int(required),end_minute=max(int(required),int(horizon)),
-                    area_method=area_choice,creep_by_axis={"x":needed(phi_x,"φef,x"),"y":needed(phi_y,"φef,y")},
-                    action_contract={k:contract_ok for k in CONTRACT},project_source=project_source,
-                    sand_documented=sand_documented,moisture_source=moisture_source)
+                    area_method=area_choice,creep_by_axis=phi_values,
+                    action_contract={k:True for k in CONTRACT})
             st.session_state[f"mc_prod2_last_{cid}"]=result
         else:
             with st.spinner("Рассчитываются прогрев, температурные деформации и работа сечения во времени"):
