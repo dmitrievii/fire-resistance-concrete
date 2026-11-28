@@ -13,6 +13,7 @@ from multicolumn_r05.project_reports import MASTER,init_master,finish,pdf_from_d
 from multicolumn_r05.parametric_report import add_heading,add_text,add_table,add_equation,number
 from rc_fire.integration.mc_prod_thermal_output import field,history,chart_series
 from rc_fire.materials.normative import resolve_materials
+from multicolumn_r05.mc_prod_messages import label,reason,interval_text,valid_u_rows,stop_text,INTERPRETATIONS_RU
 
 STATUS={"ENGINEERING_CHECK_WITHIN_ONLY":"Механические критерии выполнены в проверенном интервале",
         "MECHANICAL_LIMIT_NOT_SATISFIED":"Механический критерий не выполнен",
@@ -101,23 +102,32 @@ def add_result(doc,r):
                 add_equation(doc,"",[f"Ncr = π²·B/l₀² = π²·{n(v['B_kNm2'])}/{n(v['l0_m'])}² = {n(v['Ncrit_kN'])} кН"])
                 add_equation(doc,"",[f"η = 1/(1−N/Ncr) = {n(v['eta'],5)}"])
             add_text(doc,"MII = "+n(s["M2_kNm"])+" кН·м; MRd(N,t) = "+n((s["capacity"] or {}).get("M_Rd_kNm"))+" кН·м.")
-            add_table(doc,["Критерий","Коэффициент"],[(k,n(v,5)) for k,v in s["ratios"].items()])
-            add_text(doc,"U = "+n(s["engineering_utilization"],5)+"; определяющий критерий: "+s["governing_check"])
-    else:add_text(doc,"Расчёт сечения не определён: "+str(q.get("reason","")))
+            add_table(doc,["Критерий","Коэффициент"],[(label(k),n(v,5)) for k,v in s["ratios"].items()])
+            add_text(doc,"U = "+n(s["engineering_utilization"],5)+"; определяющий критерий: "+label(s["governing_check"]))
+    else:add_text(doc,"Расчёт сечения не определён: "+reason(q.get("reason")))
     add_heading(doc,"4. Использование во времени",2)
-    fig=Figure(figsize=(7,3.5));ax=fig.subplots()
-    ax.plot([a["t"] for a in h["rows"]],[100*a["U_engineering"] if a["U_engineering"] is not None else np.nan for a in h["rows"]],label="U(t)")
-    ax.axhline(100,linestyle="--",color="black",label="Предел");ax.set_xlabel("Время, мин");ax.set_ylabel("Использование, %");ax.grid(alpha=.25);ax.legend()
-    picture(doc,fig)
-    add_table(doc,["t, мин","U","Статус"],[(a["t"],n(a["U_engineering"],5),a["state"]) for a in h["rows"]])
+    add_text(doc,stop_text(h),bold=h.get("first_unknown_minute") is not None)
+    if valid_u_rows(h):
+        fig=Figure(figsize=(7,3.5));ax=fig.subplots()
+        ax.plot([a["t"] for a in h["rows"]],[100*a["U_engineering"] if a["U_engineering"] is not None else np.nan for a in h["rows"]],label="U(t)",marker="o" if len(valid_u_rows(h))==1 else None)
+        ax.axhline(100,linestyle="--",color="black",label="Предел")
+        ax.set_xlim(0,max(1,h["rows"][-1]["t"]));ax.set_ylim(bottom=0)
+        ax.set_xlabel("Время, мин");ax.set_ylabel("Использование, %");ax.grid(alpha=.25);ax.legend()
+        picture(doc,fig)
+    else:
+        add_text(doc,"Нет вычисленных значений U(t). График не строится.")
+    add_table(doc,["t, мин","U","Статус","Причина / критерий"],[(a["t"],n(a["U_engineering"],5),label(a["state"]),
+        reason(a["reason"]) if a.get("reason") else "; ".join(label(k) for k in a.get("governing_checks",[]))) for a in h["rows"]])
     add_heading(doc,"5. Хрупкое разрушение — приложение Л",2)
-    ann=r["annex_l"];add_text(doc,"F = "+n(ann.get("F"),4)+"; "+ann["status"]+".")
+    ann=r["annex_l"];add_text(doc,"F = "+n(ann.get("F"),4)+"; "+label(ann["status"])+".")
     if ann.get("protection_required"):add_text(doc,"F > 4: требуются защитные мероприятия по Л.6.",bold=True)
     details=ann.get("details",{});add_table(doc,["Параметр","Значение"],[(k,str(v)) for k,v in details.get("coefficients",{}).items()])
     add_heading(doc,"6. Выводы и ограничения",2)
-    add_text(doc,STATUS[r["engineering_status"]]+". Интервал расчётного предела: "+str(r["engineering_limit_interval_min"])+". Нормативное соответствие R не установлено.",bold=True)
-    for k,v in r["interpretations"].items():add_text(doc,k+": "+v)
-    add_text(doc,"Открытые условия: "+", ".join(r["blockers"]))
+    add_text(doc,STATUS[r["engineering_status"]]+". Интервал расчётного предела: "+interval_text(r)+". Нормативное соответствие R не установлено.",bold=True)
+    if h.get("first_unknown_minute") is not None:add_text(doc,stop_text(h),bold=True)
+    add_heading(doc,"Условия применимости и допущения",2)
+    for k in r["interpretations"]:add_text(doc,INTERPRETATIONS_RU.get(k,k))
+    for code in r["blockers"]:add_text(doc,"• "+label(code))
     add_text(doc,"SHA-256: "+r["input_sha256"])
 
 def create_report(reports,*,missing=(),pdf=False):

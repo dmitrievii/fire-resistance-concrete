@@ -156,3 +156,28 @@ class OutputTests(unittest.TestCase):
         self.assertIn("Нормативное соответствие R не установлено",text)
         self.assertGreaterEqual(len(d.inline_shapes),3)
         self.assertTrue(any("К2" in cell.text for table in d.tables for row in table.rows for cell in row.cells))
+
+class FailedOutputTests(unittest.TestCase):
+    def test_initial_failure_report_no_empty_utilization_plot(self):
+        import io
+        from docx import Document
+        from multicolumn_r05.mc_prod_report import create_report
+        from multicolumn_r05.mc_prod_messages import stop_text,valid_u_rows
+        for mode in ("biaxial","axial"):
+            c=inputs()
+            for s in c["sections"]:
+                if mode=="biaxial":s["My_kNm"]=5.
+                else:s["Mx_kNm"]=s["My_kNm"]=0.
+            q=r.calculate(c,**{**OP,"required_minutes":30,"end_minute":30})
+            self.assertEqual(q["history"]["first_unknown_minute"],0)
+            self.assertEqual(valid_u_rows(q["history"]),[])
+            self.assertIsNone(q["actual_t_R_minutes"])
+            self.assertIn("Начальное состояние",stop_text(q["history"]))
+            doc=Document(io.BytesIO(create_report([q])))
+            text=" ".join(p.text for p in doc.paragraphs)
+            self.assertIn("Нет вычисленных значений U(t). График не строится.",text)
+            self.assertIn("Интервал расчётного предела: Не установлен",text)
+            self.assertIn("Введены моменты в обеих плоскостях" if mode=="biaxial" else "Во всех сечениях My = Mz = 0",text)
+            self.assertEqual(len(doc.inline_shapes),2)
+            self.assertNotIn("METHOD_INTERPRETATIONS_NOT_EXTERNALLY_APPROVED",text)
+            self.assertNotIn("Clear distance to bar surface",text)
