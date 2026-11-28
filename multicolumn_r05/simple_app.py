@@ -156,7 +156,7 @@ with st.form(f"column_fire_design_v07_{cid}",clear_on_submit=False):
             min_value=2,max_value=20,value=3,step=1)
     with n2:
         count_y=field.number_input("Стержней по левой/правой грани",
-            min_value=2,max_value=20,value=3,step=1)
+            min_value=2,max_value=20,value=2 if engineering_mode else 3,step=1)
     manual=field.checkbox(
         "Указать координаты отдельных стержней вместо равномерной схемы",
         value=False)
@@ -261,8 +261,8 @@ with st.form(f"column_fire_design_v07_{cid}",clear_on_submit=False):
         ):
             st.markdown("**"+heading+"**")
             st.write(BELARUS_ANNEX_L_SOURCE_HELP[source_key])
-        st.caption("Теплотехническое поле ниже рассчитывается по ТКП EN "
-                   "1992-1-2, а не по ранее применявшемуся приложению К.")
+        st.caption("Инженерный режим: температуры по приложению К СП. "
+                   "В архиве доступны отдельные тепловые модели.")
 
     st.divider()
     st.subheader("3. Пожар и действующие усилия")
@@ -293,7 +293,7 @@ with st.form(f"column_fire_design_v07_{cid}",clear_on_submit=False):
         with sw:top=field.checkbox("Сверху",value=True)
     st.caption("Для подтверждения огнестойкости всей колонны также "
                "необходима согласованная схема усилий по её длине и закрепления. "
-               "Введённые моменты относятся к одному расчётному сечению.")
+               "Введённые выше моменты относятся к основному расчётному сечению.")
     if engineering_mode:
         st.caption("Метод §8.2.21: симметричное сечение, два крайних слоя арматуры, одна плоскость изгиба, четырёхсторонний нагрев. Одновременный двухосный изгиб не допускается.")
         area_choice=field.selectbox("Геометрия редуцирования",("contour","k27_cross"),
