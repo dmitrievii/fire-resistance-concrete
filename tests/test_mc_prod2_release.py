@@ -112,12 +112,19 @@ class AutomaticCreepTests(unittest.TestCase):
         self.assertEqual(a["method"],"SP5_TABLE_6_5")
         self.assertAlmostEqual(a["phi_infty"],2.1*(35/30)**(0.79+(.75-.79)/3)*.7)
         b=automatic(**{**k,"rh":44},ratio_y=.5,ratio_z=1.5)
-        self.assertEqual(b["method"],"SP5_ANNEX_B_50_YEARS")
+        self.assertEqual(b["method"],"SP5_TABLE_6_5")
+        self.assertEqual(b["table_reference_rh_pct"],50.)
+        self.assertAlmostEqual(b["phi_infty"],a["phi_infty"])
         self.assertAlmostEqual(b["creep_by_axis"]["x"],b["phi_infty"]*.5)
         self.assertAlmostEqual(b["creep_by_axis"]["y"],b["phi_infty"]*1.5)
-        self.assertGreater(b["phi_basic"],0.);self.assertGreater(b["phi_drying"],0.)
         c=automatic(**{**k,"rh":100})
-        self.assertAlmostEqual(c["phi_drying"],0.)
+        self.assertEqual(c["table_reference_rh_pct"],80.)
+        self.assertLess(c["phi_infty"],b["phi_infty"])
+        # Independently calculated literal B.3/B.7 diagnostic only.
+        from rc_fire.mechanics.mc_prod_creep import annex_b
+        d=annex_b(28,"N",300,44,38)
+        self.assertAlmostEqual(d["phi_basic"],14.125542118692218,places=9)
+        self.assertAlmostEqual(d["phi_drying"],1.0210676552090363,places=9)
         self.assertEqual(automatic(**k,open_perimeter_fraction=.5)["h0_mm"],600.)
-        for changes in ({"rh":39},{"age_days":0},{"ratio_y":-1},{"open_perimeter_fraction":0}):
+        for changes in ({"rh":39},{"age_days":0},{"ratio_y":-1},{"open_perimeter_fraction":0},{"age_days":366},{"open_perimeter_fraction":.1}):
             with self.assertRaises(ValueError):automatic(**{**k,**changes})
