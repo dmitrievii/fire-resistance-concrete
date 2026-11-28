@@ -261,7 +261,7 @@ with st.form(f"column_fire_design_v07_{cid}",clear_on_submit=False):
         ):
             st.markdown("**"+heading+"**")
             st.write(BELARUS_ANNEX_L_SOURCE_HELP[source_key])
-        st.caption("Инженерный режим: температуры по приложению К СП. "
+        st.caption("Инженерный режим: приложение К СП, формула К.1 при 450 °C с введённой массовой влажностью. "
                    "В архиве доступны отдельные тепловые модели.")
 
     st.divider()
@@ -535,6 +535,9 @@ if run:
         }
         column=make_column(physical)
         if engineering_mode:
+            # K.1 table diffusivity assumes its own moisture. The public form
+            # supplies a different physical moisture, so use the source formula.
+            column["thermal_spec"]["a_red_mode"]="formula_K1_450C"
             column=extra_sections(column,extra)
             from rc_fire.integration.mc_r2_reduced import CONTRACT
             if sand_documented:
