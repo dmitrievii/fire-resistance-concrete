@@ -60,7 +60,7 @@ def add_result(doc,r):
         ("RH среды, %",c["annex_l_spec"]["relative_humidity_pct"]),
         ("φef,y / φef,z",f"{o['creep_by_axis']['x']:.4f} / {o['creep_by_axis']['y']:.4f}")])
     add_table(doc,["Сечение","z, м","N, кН","My, кН·м","Mz, кН·м"],
-        [(s["name"],n(s["z_m"]),n(s["N_kN"]),n(s["Mx_kNm"]),n(s["My_kNm"])) for s in c["sections"]])
+        [(s.get("name",s["id"]),n(s["z_m"]),n(s["N_kN"]),n(s["Mx_kNm"]),n(s["My_kNm"])) for s in c["sections"]])
     add_table(doc,["Стержень","y, мм","z, мм","Ø, мм"],
         [(b["id"],n(b["x_mm"],1),n(b["y_mm"],1),n(b["diameter_mm"],1)) for b in c["bars"]])
     mat=resolve_materials(c)
