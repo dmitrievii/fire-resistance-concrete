@@ -18,6 +18,8 @@ from multicolumn_r05.project_model import new_column
 from multicolumn_r05.section_preview import make_section_figure
 from rc_fire.integration.r07_inputs import (
     make_column,perimeter_bars,explicit_pinned_uniform_sp2026_member)
+from rc_fire.integration.mc_prod2_release import calculate as mc_calculate, extra_sections
+from multicolumn_r05.mc_prod2_ui import render as render_mc_prod2
 from rc_fire.integration.r07_public import (
     fire_assessment,PublicFireInputError)
 from rc_fire.mechanics.action_capacity import WITHIN,EXCEEDED,UNKNOWN
@@ -113,11 +115,12 @@ class _Fields:
 
 
 field=_Fields()
+engineering_mode=st.sidebar.radio("Метод расчёта",("СП · инженерный метод","Исследовательские расчёты (архив)"),key="mc_prod2_method")=="СП · инженерный метод"
 st.title("Расчёт огнестойкости железобетонной колонны")
 st.caption("Выбрана колонна: К"+cid[1:])
 st.caption(
-    "Беларусь · СП 2.02.05-2026 · СП 5.03.01-2020 · "
-    "ТКП EN 1992-1-2-2009 с национальным приложением")
+    "Беларусь · СП 2.02.05-2026 · СП 5.03.01-2020" if engineering_mode else
+    "Архив · СП и ТКП EN 1992-1-2-2009 · исследовательские расчёты")
 st.write(
     "Введите геометрию и материалы колонны, затем пожарные усилия и "
     "требуемую продолжительность. Все расчёты выполняются по фактически "
@@ -291,193 +294,212 @@ with st.form(f"column_fire_design_v07_{cid}",clear_on_submit=False):
     st.caption("Для подтверждения огнестойкости всей колонны также "
                "необходима согласованная схема усилий по её длине и закрепления. "
                "Введённые моменты относятся к одному расчётному сечению.")
-    with st.expander("SP-R.3 · Полная колонна: подтверждённая расчётная схема",
-                     expanded=False):
-        st.caption("Дополнительный численный расчёт P–Δ по СП: только схема "
-                   "шарнир–шарнир по двум осям, постоянная N, "
-                   "равномерная поперечная нагрузка. Указанные Mx/My должны "
-                   "быть моментами ПЕРВОГО порядка в середине пролёта, "
-                   "созданными исключительно q=8M/L². Другие схемы требуют "
-                   "отдельного задания всех узлов и нагрузок. "
-                   "Это пока не подтверждённый нормативный R(t).")
-        sp3_action_confirm=field.checkbox(
-            "Подтверждаю: оба конца шарнирные, Mx/My от равномерных q",
-            value=False,help="Никаких неучтённых концевых моментов, "
-            "поперечных сил в узлах, рамных связей либо эксцентриситетов N.")
-        sp3_heat_confirm=field.checkbox(
-            "Подтверждаю равномерный прогрев колонны по всей длине",
-            value=False,help="SP-R.2 2D поле распространяется на все "
-            "узловые и гауссовы сечения только по вашему подтверждению.")
-        sp3_cx,sp3_cy=st.columns(2)
-        with sp3_cx:
-            sp3_ex=field.number_input("Начальное отклонение по x, мм",
-                min_value=0.,max_value=200.,value=0.,step=1.,
-                help="Амплитуда полусинусоидального начального несовершенства; "
-                "ноль допустим только как явно выбранный численный сценарий.")
-        with sp3_cy:
-            sp3_ey=field.number_input("Начальное отклонение по y, мм",
-                min_value=0.,max_value=200.,value=0.,step=1.,
-                help="Вторая независимая ось. Значение должно "
-                "соответствовать проекту и применимой нормативной модели.")
-        sp6_nominal=field.checkbox(
-            "SP-R.6: расчёт сопротивления по СП 5 — §6.1.5.4 + §8.1.6",
-            value=False,
-            help="Отдельная расчетная ветвь без полной нелинейной "
-                 "диаграммы SP-R5. Проверка N-Mx-My с нормативными "
-                 "расчётными сопротивлениями и номинальной жесткостью. "
-                 "Неравномерный прогрев учитывается численно, "
-                 "но нормативная эквивалентность требует проверки.")
-        sp7_coupled=False
-        sp7_creep_by_moments=False
-        sp7_creep_values={}
-        sp7_history=False
-        sp7_refine=False
-        sp7_heat=False
-        sp7_experiment=False
-        sp6_phi=0.
-        sp6_history=False
-        sp6_grid=False
-        sp6_capacity=False
-        if sp6_nominal:
-            sp6_phi=field.number_input(
-                "Эффективный коэффициент ползучести φef, СП 5 §8.1.6.5",
-                min_value=0.,max_value=100.,value=0.,step=.1,
-                help="СП5 Eq8.64: φef=φ(∞,t0)·M0Eqp/M0Ed. "
-                     "Ноль — явно выбранный кратковременный сценарий, "
-                     "не автоматически нормативное значение.")
-            sp6_history=field.checkbox(
-                "SP-R.6: повторить проверку по времени пожара",
+    if engineering_mode:
+        st.caption("Метод §8.2.21: симметричное сечение, два крайних слоя арматуры, одна плоскость изгиба, четырёхсторонний нагрев. Одновременный двухосный изгиб не допускается.")
+        area_choice=field.selectbox("Геометрия редуцирования",("contour","k27_cross"),
+            format_func=lambda x:"Критическая изотерма · контур" if x=="contour" else "К.27 · равноплощадный крест (сопоставление)")
+        horizon=field.number_input("Горизонт определения предела, мин",min_value=30,max_value=240,value=120,step=5,
+            help="Расчёт до максимума горизонта и требуемого времени, целые минуты.")
+        ca,cb=st.columns(2)
+        with ca:phi_x=field.text_input("φef,x по СП 5 (8.64)",value="",help="Укажите подтверждённое значение, в том числе 0 при обосновании.")
+        with cb:phi_y=field.text_input("φef,y по СП 5 (8.64)",value="")
+        extra=st.text_area("Дополнительные расчётные сечения (необязательно)",value="",key=f"mc_prod2_sections_{cid}",
+            placeholder="верх; 3; 100; 5; 0",help="Строка: ID; z [м]; N [кН]; Mx [кН·м]; My [кН·м]. Центр задан выше. Все критические сечения должны быть учтены.")
+        contract_ok=field.checkbox("Подтверждаю готовые пожарные усилия первого порядка, несовершенства, расчётные длины, все критические сечения и равномерный нагрев по длине",value=False)
+        project_source=field.text_input("Источник расчётной схемы, усилий и φef",value="")
+        sand_documented=field.checkbox("Природный песок подтверждён документацией",value=False)
+        moisture_source=field.text_input("Источник измеренной массовой влажности (если имеется)",value="",help="При заполнении ранее введённая массовая влажность применяется и в приложении Л.")
+        st.caption("Результат — инженерная проверка, не автоматическое нормативное заключение. Ветвь не подменяет двухосный расчёт.")
+    else:
+        with st.expander("SP-R.3 · Полная колонна: подтверждённая расчётная схема",
+                         expanded=False):
+            st.caption("Дополнительный численный расчёт P–Δ по СП: только схема "
+                       "шарнир–шарнир по двум осям, постоянная N, "
+                       "равномерная поперечная нагрузка. Указанные Mx/My должны "
+                       "быть моментами ПЕРВОГО порядка в середине пролёта, "
+                       "созданными исключительно q=8M/L². Другие схемы требуют "
+                       "отдельного задания всех узлов и нагрузок. "
+                       "Это пока не подтверждённый нормативный R(t).")
+            sp3_action_confirm=field.checkbox(
+                "Подтверждаю: оба конца шарнирные, Mx/My от равномерных q",
+                value=False,help="Никаких неучтённых концевых моментов, "
+                "поперечных сил в узлах, рамных связей либо эксцентриситетов N.")
+            sp3_heat_confirm=field.checkbox(
+                "Подтверждаю равномерный прогрев колонны по всей длине",
+                value=False,help="SP-R.2 2D поле распространяется на все "
+                "узловые и гауссовы сечения только по вашему подтверждению.")
+            sp3_cx,sp3_cy=st.columns(2)
+            with sp3_cx:
+                sp3_ex=field.number_input("Начальное отклонение по x, мм",
+                    min_value=0.,max_value=200.,value=0.,step=1.,
+                    help="Амплитуда полусинусоидального начального несовершенства; "
+                    "ноль допустим только как явно выбранный численный сценарий.")
+            with sp3_cy:
+                sp3_ey=field.number_input("Начальное отклонение по y, мм",
+                    min_value=0.,max_value=200.,value=0.,step=1.,
+                    help="Вторая независимая ось. Значение должно "
+                    "соответствовать проекту и применимой нормативной модели.")
+            sp6_nominal=field.checkbox(
+                "SP-R.6: расчёт сопротивления по СП 5 — §6.1.5.4 + §8.1.6",
                 value=False,
-                help="Для сохранённых моментов времени 1/3, 2/3 "
-                     "и требуемой продолжительности. "
-                     "Не интерполирует температурные поля.")
-            sp6_capacity=field.checkbox(
-                "SP-R.6: найти коэффициент предельной нагрузки",
-                value=False,
-                help="В каждом расчёте по СП5 заново вычисляются "
-                     "n, kc,ном, Ncrit и η, затем проверяются деформации "
-                     "сечения. Выдаётся только условный интервал "
-                     "сопротивления данной модели, не нормативное U(t).")
-            sp7_coupled=field.checkbox(
-                "SP-R.7: связанная матрица жесткости N–Mx–My при прогреве",
-                value=False,
-                help="Полная 3x3 матрица по §8.1.2, конденсация и "
-                     "расчет главных форм устойчивости. Сопряжение с "
-                     "номинальной жёсткостью §8.1.6 для неравномерного "
-                     "нагрева — явно обозначенное численное расширение, "
-                     "не нормативное R(t).")
-            if sp7_coupled:
-                sp7_creep_by_moments=field.checkbox(
-                    "SP-R.7: вычислить φef,x и φef,y по формуле (8.64)",
+                help="Отдельная расчетная ветвь без полной нелинейной "
+                     "диаграммы SP-R5. Проверка N-Mx-My с нормативными "
+                     "расчётными сопротивлениями и номинальной жесткостью. "
+                     "Неравномерный прогрев учитывается численно, "
+                     "но нормативная эквивалентность требует проверки.")
+            sp7_coupled=False
+            sp7_creep_by_moments=False
+            sp7_creep_values={}
+            sp7_history=False
+            sp7_refine=False
+            sp7_heat=False
+            sp7_experiment=False
+            sp6_phi=0.
+            sp6_history=False
+            sp6_grid=False
+            sp6_capacity=False
+            if sp6_nominal:
+                sp6_phi=field.number_input(
+                    "Эффективный коэффициент ползучести φef, СП 5 §8.1.6.5",
+                    min_value=0.,max_value=100.,value=0.,step=.1,
+                    help="СП5 Eq8.64: φef=φ(∞,t0)·M0Eqp/M0Ed. "
+                         "Ноль — явно выбранный кратковременный сценарий, "
+                         "не автоматически нормативное значение.")
+                sp6_history=field.checkbox(
+                    "SP-R.6: повторить проверку по времени пожара",
                     value=False,
-                    help="Требуются φ(∞,t0) и реальные моменты "
-                         "первого порядка от практически постоянного "
-                         "и расчётного сочетаний по обеим осям. "
-                         "Это не моделирование высокотемпературной "
-                         "переходной ползучести бетона.")
-                if sp7_creep_by_moments:
-                    st.caption("Все моменты — в одном расчётном сечении "
-                               "и одной системе знаков. Не вводите "
-                               "неизвестные величины как нулевые.")
-                    sp7_phi_inf=field.number_input(
-                        "φ(∞,t₀), СП 5 §6.1.4.3",
-                        min_value=0.,max_value=100.,value=0.,step=.1)
-                    sp7_mqp_x=field.number_input(
-                        "M₀Eqp,x, кН·м",value=0.,step=1.)
-                    sp7_med_x=field.number_input(
-                        "M₀Ed,x, кН·м",value=0.,step=1.)
-                    sp7_mqp_y=field.number_input(
-                        "M₀Eqp,y, кН·м",value=0.,step=1.)
-                    sp7_med_y=field.number_input(
-                        "M₀Ed,y, кН·м",value=0.,step=1.)
-                    sp7_msource=field.text_input(
-                        "Источник моментов первого порядка",
-                        value="",placeholder="Номер схемы / ведомости нагрузок")
-                    sp7_creep_values={
-                        "phi_infty":float(sp7_phi_inf),
-                        "first_order_M0Eqp_x_kNm":float(sp7_mqp_x),
-                        "first_order_M0Ed_x_kNm":float(sp7_med_x),
-                        "first_order_M0Eqp_y_kNm":float(sp7_mqp_y),
-                        "first_order_M0Ed_y_kNm":float(sp7_med_y),
-                        "first_order_moment_source":sp7_msource}
-                sp7_history=field.checkbox(
-                    "SP-R.7: исследовать первый наблюдаемый предел модели по времени",
+                    help="Для сохранённых моментов времени 1/3, 2/3 "
+                         "и требуемой продолжительности. "
+                         "Не интерполирует температурные поля.")
+                sp6_capacity=field.checkbox(
+                    "SP-R.6: найти коэффициент предельной нагрузки",
                     value=False,
-                    help="Проверяет каждый сохранённый момент пожара. "
-                         "Неточно датированный переход или неизвестное состояние "
-                         "не объявляется физическим разрушением.")
-                if sp7_history:
-                    sp7_refine=field.checkbox(
-                        "SP-R.7: уточнить наблюдаемый предел новыми тепловыми расчётами",
+                    help="В каждом расчёте по СП5 заново вычисляются "
+                         "n, kc,ном, Ncrit и η, затем проверяются деформации "
+                         "сечения. Выдаётся только условный интервал "
+                         "сопротивления данной модели, не нормативное U(t).")
+                sp7_coupled=field.checkbox(
+                    "SP-R.7: связанная матрица жесткости N–Mx–My при прогреве",
+                    value=False,
+                    help="Полная 3x3 матрица по §8.1.2, конденсация и "
+                         "расчет главных форм устойчивости. Сопряжение с "
+                         "номинальной жёсткостью §8.1.6 для неравномерного "
+                         "нагрева — явно обозначенное численное расширение, "
+                         "не нормативное R(t).")
+                if sp7_coupled:
+                    sp7_creep_by_moments=field.checkbox(
+                        "SP-R.7: вычислить φef,x и φef,y по формуле (8.64)",
                         value=False,
-                        help="При обнаружении интервала между двумя "
-                             "известными состояниями повторяет решение "
-                             "СП 2.02.05-2026 для каждого промежуточного "
-                             "времени. Не интерполирует температуры и "
-                             "не объявляет модельный предел фактическим t_R.")
-                sp7_heat=field.checkbox(
-                    "SP-R.7: аудит сходимости прогрева по сетке и шагу времени",
+                        help="Требуются φ(∞,t0) и реальные моменты "
+                             "первого порядка от практически постоянного "
+                             "и расчётного сочетаний по обеим осям. "
+                             "Это не моделирование высокотемпературной "
+                             "переходной ползучести бетона.")
+                    if sp7_creep_by_moments:
+                        st.caption("Все моменты — в одном расчётном сечении "
+                                   "и одной системе знаков. Не вводите "
+                                   "неизвестные величины как нулевые.")
+                        sp7_phi_inf=field.number_input(
+                            "φ(∞,t₀), СП 5 §6.1.4.3",
+                            min_value=0.,max_value=100.,value=0.,step=.1)
+                        sp7_mqp_x=field.number_input(
+                            "M₀Eqp,x, кН·м",value=0.,step=1.)
+                        sp7_med_x=field.number_input(
+                            "M₀Ed,x, кН·м",value=0.,step=1.)
+                        sp7_mqp_y=field.number_input(
+                            "M₀Eqp,y, кН·м",value=0.,step=1.)
+                        sp7_med_y=field.number_input(
+                            "M₀Ed,y, кН·м",value=0.,step=1.)
+                        sp7_msource=field.text_input(
+                            "Источник моментов первого порядка",
+                            value="",placeholder="Номер схемы / ведомости нагрузок")
+                        sp7_creep_values={
+                            "phi_infty":float(sp7_phi_inf),
+                            "first_order_M0Eqp_x_kNm":float(sp7_mqp_x),
+                            "first_order_M0Ed_x_kNm":float(sp7_med_x),
+                            "first_order_M0Eqp_y_kNm":float(sp7_mqp_y),
+                            "first_order_M0Ed_y_kNm":float(sp7_med_y),
+                            "first_order_moment_source":sp7_msource}
+                    sp7_history=field.checkbox(
+                        "SP-R.7: исследовать первый наблюдаемый предел модели по времени",
+                        value=False,
+                        help="Проверяет каждый сохранённый момент пожара. "
+                             "Неточно датированный переход или неизвестное состояние "
+                             "не объявляется физическим разрушением.")
+                    if sp7_history:
+                        sp7_refine=field.checkbox(
+                            "SP-R.7: уточнить наблюдаемый предел новыми тепловыми расчётами",
+                            value=False,
+                            help="При обнаружении интервала между двумя "
+                                 "известными состояниями повторяет решение "
+                                 "СП 2.02.05-2026 для каждого промежуточного "
+                                 "времени. Не интерполирует температуры и "
+                                 "не объявляет модельный предел фактическим t_R.")
+                    sp7_heat=field.checkbox(
+                        "SP-R.7: аудит сходимости прогрева по сетке и шагу времени",
+                        value=False,
+                        help="Отдельные три тепловых расчёта до 15 минут "
+                             "при одинаковом сравнительном граничном условии. "
+                             "Сходимость не подтверждает нормативную "
+                             "корректность h, ε, влаги, откола.")
+                    sp7_experiment=field.checkbox(
+                        "SP-R.7: проверить пригодность экспериментальных эталонов",
+                        value=False,
+                        help="Сопоставляет исходные характеристики с каталогом "
+                             "I3/T3/II10 и показывает отсутствующие данные; "
+                             "не подменяет экспериментальную валидацию.")
+                sp6_grid=field.checkbox(
+                    "SP-R.6: проверить сходимость сетки волокон (8/12/16)",
                     value=False,
-                    help="Отдельные три тепловых расчёта до 15 минут "
-                         "при одинаковом сравнительном граничном условии. "
-                         "Сходимость не подтверждает нормативную "
-                         "корректность h, ε, влаги, откола.")
-                sp7_experiment=field.checkbox(
-                    "SP-R.7: проверить пригодность экспериментальных эталонов",
+                    help="Исследуется только дискретизация механического "
+                         "сечения при одном замороженном температурном поле. "
+                         "Сходимость тепловой сетки и физическая проверка R "
+                         "этим не подтверждаются.")
+                st.caption("При неравномерном нагреве интегрирование "
+                           "βE(T) по волокнам — расчётная "
+                           "гипотеза, а не буквально предписанная "
+                           "формула §8.1.6.3. Ввод φef должен "
+                           "соответствовать сочетанию нагрузок.")
+            sp5_full_law=field.checkbox(
+                "SP-R.5: исследовать полную нелинейную диаграмму бетона по СП 5",
+                value=False,
+                help="Формулы 6.13–6.16 + температурные коэффициенты СП2026. "
+                     "Предельные деформации и пик кривой при пожаре еще "
+                     "не квалифицированы; высокие температуры могут блокироваться.")
+            sp4_scan=field.checkbox(
+                "SP-R.4: исследовать несущую способность по нагрузочному множителю",
+                value=False,
+                help="Дополнительные независимые расчёты полной колонны при масштабировании "
+                     "N, qx, qy. Результат — численная огибающая и возможный интервал "
+                     "деформационного предела модели, НЕ нормативная U(t) или R(t).")
+            sp5_global_requested=field.checkbox(
+                "SP-R.5: независимая проверка глобальной устойчивости",
+                value=False,
+                disabled=not sp4_scan,
+                help="Только для полной нагрузочной модели SP-R4: проверяет "
+                     "свободную глобальную матрицу K−N G в фактическом "
+                     "сошедшемся состоянии. Не является сертификатом t_R.")
+            sp4_history_requested=False
+            if sp4_scan:
+                sp4_history_requested=field.checkbox(
+                    "SP-R.4: вычислить нагрузочную огибающую также по времени",
                     value=False,
-                    help="Сопоставляет исходные характеристики с каталогом "
-                         "I3/T3/II10 и показывает отсутствующие данные; "
-                         "не подменяет экспериментальную валидацию.")
-            sp6_grid=field.checkbox(
-                "SP-R.6: проверить сходимость сетки волокон (8/12/16)",
-                value=False,
-                help="Исследуется только дискретизация механического "
-                     "сечения при одном замороженном температурном поле. "
-                     "Сходимость тепловой сетки и физическая проверка R "
-                     "этим не подтверждаются.")
-            st.caption("При неравномерном нагреве интегрирование "
-                       "βE(T) по волокнам — расчётная "
-                       "гипотеза, а не буквально предписанная "
-                       "формула §8.1.6.3. Ввод φef должен "
-                       "соответствовать сочетанию нагрузок.")
-        sp5_full_law=field.checkbox(
-            "SP-R.5: исследовать полную нелинейную диаграмму бетона по СП 5",
-            value=False,
-            help="Формулы 6.13–6.16 + температурные коэффициенты СП2026. "
-                 "Предельные деформации и пик кривой при пожаре еще "
-                 "не квалифицированы; высокие температуры могут блокироваться.")
-        sp4_scan=field.checkbox(
-            "SP-R.4: исследовать несущую способность по нагрузочному множителю",
-            value=False,
-            help="Дополнительные независимые расчёты полной колонны при масштабировании "
-                 "N, qx, qy. Результат — численная огибающая и возможный интервал "
-                 "деформационного предела модели, НЕ нормативная U(t) или R(t).")
-        sp5_global_requested=field.checkbox(
-            "SP-R.5: независимая проверка глобальной устойчивости",
-            value=False,
-            disabled=not sp4_scan,
-            help="Только для полной нагрузочной модели SP-R4: проверяет "
-                 "свободную глобальную матрицу K−N G в фактическом "
-                 "сошедшемся состоянии. Не является сертификатом t_R.")
-        sp4_history_requested=False
-        if sp4_scan:
-            sp4_history_requested=field.checkbox(
-                "SP-R.4: вычислить нагрузочную огибающую также по времени",
-                value=False,
-                help="Повторить независимый нагрузочный анализ на трёх сохранённых "
-                     "временах пожара (1/3, 2/3 и Rrequired, если они доступны). "
-                     "Никаких промежуточных нерассчитанных температур.")
-            st.caption("По умолчанию проверяются нагрузочные множители 0,25–2,0 "
-                       "с шагом 0,25 и уточняется обнаруженный интервал. "
-                       "Случаи неустойчивой или несошедшейся задачи "
-                       "обозначаются как НЕОПРЕДЕЛЁННОСТЬ, не разрушение.")
-        st.caption("При включении схемы используются μx=μy=1. "
-                   "Проверка эксплуатационной/пожарной несущей способности "
-                   "остается НЕ УСТАНОВЛЕНА до завершения квалификации материалов "
-                   "и критерия первого отказа.")
+                    help="Повторить независимый нагрузочный анализ на трёх сохранённых "
+                         "временах пожара (1/3, 2/3 и Rrequired, если они доступны). "
+                         "Никаких промежуточных нерассчитанных температур.")
+                st.caption("По умолчанию проверяются нагрузочные множители 0,25–2,0 "
+                           "с шагом 0,25 и уточняется обнаруженный интервал. "
+                           "Случаи неустойчивой или несошедшейся задачи "
+                           "обозначаются как НЕОПРЕДЕЛЁННОСТЬ, не разрушение.")
+            st.caption("При включении схемы используются μx=μy=1. "
+                       "Проверка эксплуатационной/пожарной несущей способности "
+                       "остается НЕ УСТАНОВЛЕНА до завершения квалификации материалов "
+                       "и критерия первого отказа.")
     run=st.form_submit_button("Рассчитать огнестойкость",type="primary",
                                use_container_width=True)
 
+if run and engineering_mode:
+    st.session_state.pop(f"mc_prod2_last_{cid}",None)
 if run:
     try:
         # Empty loads remain truly missing; zero must be typed explicitly.
@@ -512,62 +534,74 @@ if run:
             "My_kNm":needed(my_txt,"My"),
         }
         column=make_column(physical)
-        if sp6_nominal and not (sp3_action_confirm and sp3_heat_confirm):
-            raise ValueError("SP-R.6 требует подтвержденной расчётной схемы и нагрева")
-        if sp5_full_law and not (sp3_action_confirm and sp3_heat_confirm):
-            raise ValueError("SP-R.5 полная диаграмма требует полной подтвержденной схемы")
-        if sp4_scan and not (sp3_action_confirm and sp3_heat_confirm):
-            raise ValueError("SP-R.4 требует подтверждения опор и равномерного прогрева")
-        if sp3_action_confirm or sp3_heat_confirm:
-            column["member_spec"]=explicit_pinned_uniform_sp2026_member(
-                column,
-                confirmed_pinned_uniform_action_model=sp3_action_confirm,
-                confirmed_uniform_longitudinal_fire=sp3_heat_confirm,
-                imperfection_x_mm=sp3_ex,imperfection_y_mm=sp3_ey)
-            if sp6_nominal:
-                column["member_spec"]["nominal_sp5_requested"]=True
-                column["member_spec"]["nominal_sp5_phi_eff"]=float(sp6_phi)
-                column["member_spec"]["nominal_sp5_creep_provenance"]=(
-                    "User explicitly selected phi_eff in Streamlit; "
-                    "SP5 Eq8.64 load-combination provenance not independently qualified")
-                if sp6_history:
-                    column["member_spec"]["nominal_sp5_history_requested"]=True
-                if sp6_grid:
-                    column["member_spec"]["nominal_sp5_grid_study_requested"]=True
-                if sp6_capacity:
-                    column["member_spec"]["nominal_sp5_load_scan_requested"]=True
-                if sp7_coupled:
-                    column["member_spec"]["coupled_sp5_requested"]=True
-                    if sp7_creep_by_moments:
-                        column["member_spec"]["coupled_sp5_creep_input"]=sp7_creep_values
-                    if sp7_history:
-                        column["member_spec"]["coupled_sp5_history_requested"]=True
-                    if sp7_refine:
-                        column["member_spec"]["coupled_sp5_refine_time_requested"]=True
-                    if sp7_heat:
-                        column["member_spec"]["coupled_sp5_thermal_audit_requested"]=True
-                    if sp7_experiment:
-                        column["member_spec"]["coupled_sp5_experiment_audit_requested"]=True
-            if sp5_full_law:
-                column["member_spec"]["constitutive_model"]=(
-                    "SP5_6_1_5_2_FULL_HOT_EXPLORATORY")
-            if sp5_global_requested:
-                column["member_spec"]["global_stability_requested"]=True
-            if sp4_scan:
-                column["member_spec"]["resistance_scan_requested"]=True
-                if sp4_history_requested:
-                    column["member_spec"]["resistance_time_history_requested"]=True
-                column["member_spec"]["resistance_scan_first_factor"]=.25
-                column["member_spec"]["resistance_scan_step"]=.25
-                column["member_spec"]["resistance_scan_max_factor"]=2.
-        with st.spinner("Рассчитываются прогрев, температурные деформации и работа сечения во времени"):
-            result=fire_assessment(
-                column,required_minutes=float(required),
-                steel_route=steel_route,ductility_class=duct,
-                moisture_mass_pct=float(moisture),
-                grid=16,dt_minutes=3.,assess_member=False)
-        st.session_state[f"r07_last_public_result_{cid}"]={
-            "column":column,"result":result}
+        if engineering_mode:
+            column=extra_sections(column,extra)
+            from rc_fire.integration.mc_r2_reduced import CONTRACT
+            if sand_documented:
+                column["source_assumptions"]["natural_sand"]="user_documented"
+            with st.spinner("Инженерный расчёт по СП, шаг 1 мин"):
+                result=mc_calculate(column,required_minutes=int(required),end_minute=max(int(required),int(horizon)),
+                    area_method=area_choice,creep_by_axis={"x":needed(phi_x,"φef,x"),"y":needed(phi_y,"φef,y")},
+                    action_contract={k:contract_ok for k in CONTRACT},project_source=project_source,
+                    sand_documented=sand_documented,moisture_source=moisture_source)
+            st.session_state[f"mc_prod2_last_{cid}"]=result
+        else:
+            if sp6_nominal and not (sp3_action_confirm and sp3_heat_confirm):
+                raise ValueError("SP-R.6 требует подтвержденной расчётной схемы и нагрева")
+            if sp5_full_law and not (sp3_action_confirm and sp3_heat_confirm):
+                raise ValueError("SP-R.5 полная диаграмма требует полной подтвержденной схемы")
+            if sp4_scan and not (sp3_action_confirm and sp3_heat_confirm):
+                raise ValueError("SP-R.4 требует подтверждения опор и равномерного прогрева")
+            if sp3_action_confirm or sp3_heat_confirm:
+                column["member_spec"]=explicit_pinned_uniform_sp2026_member(
+                    column,
+                    confirmed_pinned_uniform_action_model=sp3_action_confirm,
+                    confirmed_uniform_longitudinal_fire=sp3_heat_confirm,
+                    imperfection_x_mm=sp3_ex,imperfection_y_mm=sp3_ey)
+                if sp6_nominal:
+                    column["member_spec"]["nominal_sp5_requested"]=True
+                    column["member_spec"]["nominal_sp5_phi_eff"]=float(sp6_phi)
+                    column["member_spec"]["nominal_sp5_creep_provenance"]=(
+                        "User explicitly selected phi_eff in Streamlit; "
+                        "SP5 Eq8.64 load-combination provenance not independently qualified")
+                    if sp6_history:
+                        column["member_spec"]["nominal_sp5_history_requested"]=True
+                    if sp6_grid:
+                        column["member_spec"]["nominal_sp5_grid_study_requested"]=True
+                    if sp6_capacity:
+                        column["member_spec"]["nominal_sp5_load_scan_requested"]=True
+                    if sp7_coupled:
+                        column["member_spec"]["coupled_sp5_requested"]=True
+                        if sp7_creep_by_moments:
+                            column["member_spec"]["coupled_sp5_creep_input"]=sp7_creep_values
+                        if sp7_history:
+                            column["member_spec"]["coupled_sp5_history_requested"]=True
+                        if sp7_refine:
+                            column["member_spec"]["coupled_sp5_refine_time_requested"]=True
+                        if sp7_heat:
+                            column["member_spec"]["coupled_sp5_thermal_audit_requested"]=True
+                        if sp7_experiment:
+                            column["member_spec"]["coupled_sp5_experiment_audit_requested"]=True
+                if sp5_full_law:
+                    column["member_spec"]["constitutive_model"]=(
+                        "SP5_6_1_5_2_FULL_HOT_EXPLORATORY")
+                if sp5_global_requested:
+                    column["member_spec"]["global_stability_requested"]=True
+                if sp4_scan:
+                    column["member_spec"]["resistance_scan_requested"]=True
+                    if sp4_history_requested:
+                        column["member_spec"]["resistance_time_history_requested"]=True
+                    column["member_spec"]["resistance_scan_first_factor"]=.25
+                    column["member_spec"]["resistance_scan_step"]=.25
+                    column["member_spec"]["resistance_scan_max_factor"]=2.
+            with st.spinner("Рассчитываются прогрев, температурные деформации и работа сечения во времени"):
+                result=fire_assessment(
+                    column,required_minutes=float(required),
+                    steel_route=steel_route,ductility_class=duct,
+                    moisture_mass_pct=float(moisture),
+                    grid=16,dt_minutes=3.,assess_member=False)
+            st.session_state[f"r07_last_public_result_{cid}"]={
+                "column":column,"result":result}
     except (ValueError,TypeError,KeyError,
             PublicFireInputError) as exc:
         st.error("Не удалось выполнить расчёт: "+str(exc))
@@ -576,6 +610,15 @@ if run:
         st.error("Расчёт остановлен. Нормативный результат не сформирован: "
                  +type(exc).__name__+": "+str(exc))
         st.session_state.pop(f"r07_last_public_result_{cid}",None)
+
+if engineering_mode:
+    mc_record=st.session_state.get(f"mc_prod2_last_{cid}")
+    if mc_record:
+        st.caption("Результат последнего отправленного набора данных. После изменения исходных данных повторите расчёт.")
+        render_mc_prod2(st,mc_record)
+    else:
+        st.info("Введите исходные данные и нажмите «Рассчитать огнестойкость».")
+    st.stop()
 
 record=st.session_state.get(f"r07_last_public_result_{cid}")
 if record:
