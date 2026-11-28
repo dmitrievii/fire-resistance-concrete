@@ -21,6 +21,7 @@ from multicolumn_r05.project_model import new_column
 from multicolumn_r05.section_preview import make_section_figure
 from rc_fire.integration.r07_inputs import make_column,perimeter_bars
 from rc_fire.integration.mc_prod2_release import calculate as mc_calculate, extra_sections
+from rc_fire.mechanics.mc_prod_creep import automatic as automatic_creep, GROUPS as CREEP_GROUPS
 from multicolumn_r05.mc_prod2_ui import render as render_mc_prod2
 from rc_fire.integration.r07_public import (
     fire_assessment,PublicFireInputError)
@@ -323,23 +324,42 @@ with (nullcontext() if engineering_mode else st.form(f"column_fire_design_v07_{c
         with st.expander("Дополнительные параметры расчёта",expanded=False):
             area_choice=field.selectbox("Геометрия редуцирования",("contour","k27_cross"),
                 format_func=lambda x:"Критическая изотерма · контур" if x=="contour" else "К.27 · равноплощадный крест (сопоставление)")
-            creep_mode=field.selectbox("Длительная ползучесть",("short_term","ratio","manual"),
-                format_func=lambda x:{"short_term":"Кратковременный сценарий (φef = 0)","ratio":"По формуле (8.64)","manual":"Задать φef непосредственно"}[x],
-                help="Кратковременный сценарий без длительной ползучести — инженерное допущение, не универсальная нормативная величина.")
-            creep_data={"mode":creep_mode}
-            if creep_mode=="ratio":
-                phi_inf=field.number_input("Предельный коэффициент ползучести φ(∞,t₀)",min_value=0.,value=2.,step=.1)
+            creep_mode=field.selectbox("Расчёт ползучести бетона",("auto","manual","short_term"),
+                format_func=lambda x:{"auto":"Автоматический расчёт по СП 5","manual":"Задать φef непосредственно","short_term":"Не учитывать ползучесть (φef = 0)"}[x],
+                help="СП 5.03.01-2020, §6.1.4.3, таблица 6.5, приложение В и формула (8.64).")
+            creep_data={"mode":creep_mode};creep_error=None
+            if creep_mode=="auto":
+                age=field.number_input("Возраст бетона при первом нагружении, сут",min_value=1.,value=28.,step=1.)
+                cement_class=field.selectbox("Скорость твердения цемента",("N","L","R"),
+                    format_func=lambda x:{"N":"N — нормальная","L":"L — медленная","R":"R — быстрая"}[x])
+                exact_consistency=field.selectbox("Уточнённая консистенция для ползучести",CREEP_GROUPS[consistency],
+                    help="Группа для Ecm может содержать классы с разными поправками на ползучесть. Уточните фактический класс.")
+                exposed_fraction=field.number_input("Доля открытого периметра до пожара",min_value=.01,max_value=1.,value=1.,step=.05,
+                    help="Доля периметра сечения, контактирующего с окружающей средой в обычных условиях; не число обогреваемых граней.")
                 ry=field.number_input("M₀Eqp / M₀Ed · ось y",min_value=0.,value=1.,step=.1)
                 rz=field.number_input("M₀Eqp / M₀Ed · ось z",min_value=0.,value=1.,step=.1)
-                phi_values={"x":phi_inf*ry,"y":phi_inf*rz}
-                creep_data.update(phi_infty=phi_inf,ratio_y=ry,ratio_z=rz)
-                st.write(f"φef,y = {phi_values['x']:.3f}; φef,z = {phi_values['y']:.3f}")
+                st.caption("28 сут, цемент N, открытый периметр 100 % и отношения моментов 1,0 — редактируемые инженерные допущения. Отношения относятся к расчетным сечениям и осям; при их различии задайте обоснованные значения для проверки. Условия линейной ползучести до пожара не проверяются автоматически.")
+                try:
+                    detail=automatic_creep(b_mm=b_mm,h_mm=h_mm,rh=relative_humidity,concrete_class=strength,
+                        consistency=exact_consistency,age_days=age,cement=cement_class,ratio_y=ry,ratio_z=rz,
+                        open_perimeter_fraction=exposed_fraction)
+                    creep_data.update(detail)
+                    phi_values=detail["creep_by_axis"]
+                    st.write(f"h₀ = {detail['h0_mm']:.1f} мм; φ(∞,t₀) = {detail['phi_infty']:.3f}")
+                    st.caption("Таблица 6.5, интерполяция" if detail["method"]=="SP5_TABLE_6_5" else "Приложение В · 50 лет (вне сетки таблицы 6.5)")
+                except (ValueError,TypeError,ArithmeticError) as exc:
+                    creep_error=str(exc);phi_values=None
+                    st.warning(creep_error)
             elif creep_mode=="manual":
                 phi_values={"x":field.number_input("φef,y",min_value=0.,value=0.,step=.1),
                             "y":field.number_input("φef,z",min_value=0.,value=0.,step=.1)}
             else:phi_values={"x":0.,"y":0.}
-        if creep_mode=="short_term":
-            st.caption("Ползучесть: кратковременный сценарий φef = 0. Для длительных нагрузок задайте параметры в дополнительных настройках.")
+        if creep_error:
+            st.caption("Автоматический расчёт ползучести вне области применимости. Исправьте данные или задайте обоснованные коэффициенты вручную.")
+        elif creep_mode=="auto":
+            st.caption(f"Ползучесть по СП 5: φef,y = {phi_values['x']:.3f}; φef,z = {phi_values['y']:.3f}. Допущения — в дополнительных параметрах.")
+        elif creep_mode=="short_term":
+            st.caption("Ползучесть не учитывается (φef = 0). Инженерное допущение.")
         st.caption("Принята свободная продольная температурная деформация, равномерный нагрев по длине и учтённые в усилиях несовершенства. Проверьте соответствие расчётной схеме.")
         run=st.button("Рассчитать огнестойкость",type="primary",use_container_width=True,key=f"mc_run_{cid}")
     else:
@@ -416,6 +436,7 @@ if run:
             # supplies a different physical moisture, so use the source formula.
             column["thermal_spec"]["a_red_mode"]="formula_K1_450C"
             if any(v["N_kN"] is None for v in section_inputs):raise ValueError("Введите N для каждого сечения.")
+            if creep_error:raise ValueError(creep_error)
             column["sections"]=section_inputs
             column["source_assumptions"].update(creep=creep_data,axis_mapping="local y,z -> kernel x,y",
                 action_contract_provenance="public engineering scenario; assumptions displayed, not independently confirmed")

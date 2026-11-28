@@ -86,7 +86,38 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(q["production_admitted"])
         self.assertEqual(q["column"]["steel_grade"],"S400")
         self.assertEqual(q["column"]["sections"][0]["My_kNm"],0.)
-        self.assertEqual(q["options"]["creep_by_axis"],{"x":0.,"y":0.})
+        self.assertEqual(q["column"]["source_assumptions"]["creep"]["mode"],"auto")
+        self.assertGreater(q["options"]["creep_by_axis"]["x"],0.)
+        self.assertEqual(q["options"]["creep_by_axis"],q["column"]["source_assumptions"]["creep"]["creep_by_axis"])
         next(x for x in a.number_input if x.label=="N, кН").set_value(None)
         next(x for x in a.button if x.label=="Рассчитать огнестойкость").click().run()
         self.assertTrue(a.error);self.assertNotIn("mc_prod2_last_c1",a.session_state)
+
+class AutomaticCreepTests(unittest.TestCase):
+    def test_table_nodes_and_corrections(self):
+        from rc_fire.mechanics.mc_prod_creep import table65
+        q=table65(28,"N",200,50,35,"S3")
+        self.assertAlmostEqual(q["phi_infty"],2.2)
+        q=table65(32,"L",500,50,30,"V3")
+        self.assertAlmostEqual(q["phi_infty"],1.9*(35/30)**.75*.7)
+        q=table65(23,"R",250,80,35,"S5")
+        self.assertAlmostEqual(q["phi_infty"],1.6*1.2)
+        q=table65(28,"N",200,65,35,"S2")
+        self.assertAlmostEqual(q["phi_infty"],(2.2+1.6)/2*.8)
+    def test_automatic_routes_and_ratios(self):
+        from rc_fire.mechanics.mc_prod_creep import automatic
+        k=dict(b_mm=600,h_mm=600,rh=50,concrete_class="C30/37",consistency="V3")
+        a=automatic(**k)
+        self.assertEqual(a["h0_mm"],300.)
+        self.assertEqual(a["method"],"SP5_TABLE_6_5")
+        self.assertAlmostEqual(a["phi_infty"],2.1*(35/30)**(0.79+(.75-.79)/3)*.7)
+        b=automatic(**{**k,"rh":44},ratio_y=.5,ratio_z=1.5)
+        self.assertEqual(b["method"],"SP5_ANNEX_B_50_YEARS")
+        self.assertAlmostEqual(b["creep_by_axis"]["x"],b["phi_infty"]*.5)
+        self.assertAlmostEqual(b["creep_by_axis"]["y"],b["phi_infty"]*1.5)
+        self.assertGreater(b["phi_basic"],0.);self.assertGreater(b["phi_drying"],0.)
+        c=automatic(**{**k,"rh":100})
+        self.assertAlmostEqual(c["phi_drying"],0.)
+        self.assertEqual(automatic(**k,open_perimeter_fraction=.5)["h0_mm"],600.)
+        for changes in ({"rh":39},{"age_days":0},{"ratio_y":-1},{"open_perimeter_fraction":0}):
+            with self.assertRaises(ValueError):automatic(**{**k,**changes})
