@@ -19,3 +19,4 @@ jobs:
       - run: python -m unittest discover -s tests -p test_r069d1_tkp_fire_materials.py -v
       - run: python -m unittest discover -s tests -p test_r069d3_tkp_heat.py -v
       - run: python -m unittest discover -s tests -p test_mc_r6_nonlinear_closure.py -v
+      - run: python -m unittest discover -s tests -p test_mc_r7_continuation.py -v
