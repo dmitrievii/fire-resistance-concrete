@@ -81,7 +81,7 @@ def _geometry(ex,coeff,t,critical,axis,bars,strips,*,area_method='contour'):
     # Integrate the circular hole chords at Gauss nodes, split at all
     # circle/strip edge events to avoid sampling discontinuities.
     nodes,weights=np.polynomial.legendre.leggauss(12)
-    Z=[];A=[];Ix=[];Iy=[];gross=0.;Igx=0.;Igy=0.
+    Z=[];A=[];Ix=[];Iy=[];DW=[];W=[];gross=0.;Igx=0.;Igy=0.
     for lo,hi,w in sorted(segments):
         gross+=2*w*(hi-lo)
         Igx+=2*w*(hi**3-lo**3)/3
@@ -109,13 +109,14 @@ def _geometry(ex,coeff,t,critical,axis,bars,strips,*,area_method='contour'):
                     if right>left:
                         width_net-=right-left;iu-=(right**3-left**3)/3
                 _guard(width_net>=-1e-12 and iu>=-1e-12,"NEGATIVE_NET_CONCRETE")
-                Z.append(z);A.append(max(0.,width_net)*dw)
+                Z.append(z);A.append(max(0.,width_net)*dw);DW.append(dw);W.append(w)
                 Ix.append(max(0.,width_net)*dw*z*z);Iy.append(max(0.,iu)*dw)
     area=sum(A)
     _guard(area>0,"EMPTY_NET_CORE")
     return {"z":np.array(Z),"A":np.array(A),"zmax":outer,"area_method":area_method,
         "area":area,"gross_area":gross,"Ix":sum(Ix),"Iy":sum(Iy),
-        "gross_Ix":Igx,"gross_Iy":Igy,"segments":len(segments)}
+        "gross_Ix":Igx,"gross_Iy":Igy,"segments":len(segments),
+        "quadrature_dz":np.array(DW),"quadrature_half_width":np.array(W)}
 
 def capacity(g,bars,N,fc,eps2,epsu,n):
     """Maximum positive moment on bounded, monotone uniaxial section law.
