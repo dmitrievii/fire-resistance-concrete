@@ -60,7 +60,7 @@ def annex_b(age,cement,h0,rh,fcm):
     alpha=(35./fcm)**.5
     beta_h=min(1.5*h0+250.*alpha,1500.*alpha)
     gamma=1./(2.3+3.5/math.sqrt(adj))
-    dc=(412./fcm**1.4)*((1.-rh/100.)/(.1*(h0/100.)**(1./3.)))*(1./(.1+adj**.2))*(dt/(beta_h+dt))**gamma
+    dc=(412./fcm**1.4)*((1.-rh/100.)/((.1*h0/100.)**(1./3.)))*(1./(.1+adj**.2))*(dt/(beta_h+dt))**gamma
     return {"phi_infty":bc+dc,"phi_basic":bc,"phi_drying":dc,"t0_adj_days":adj,
             "beta_h":beta_h,"gamma":gamma,"method":"SP5_ANNEX_B_50_YEARS",
             "cement_alpha_sc":a,"temperature_assumption_C":20.,"table_corrections_applied":False}
