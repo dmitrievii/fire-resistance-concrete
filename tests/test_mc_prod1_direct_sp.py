@@ -26,7 +26,7 @@ class TestProd1(unittest.TestCase):
                 Es_MPa=q["bars"][0]["E"],Ic_m4=q["I_bending_m4"],
                 Is_m4=x["EIs_kNm2"]/1000/q["bars"][0]["E"],Ac_m2=q["net_area_m2"],
                 length_m=c["length_m"],mu=c["mu_x"],effective_creep_phi=.2)
-            self.assertAlmostEqual(x["Ncrit_kN"],s["Ncrit_kN"],places=7)
+            self.assertAlmostEqual(x["Ncrit_kN"],s["Ncr_kN"],places=7)
             self.assertAlmostEqual(row["capacity"]["N_kN"],N,places=5)
         print("MC_PROD1_AMBIENT",json.dumps(q,allow_nan=False))
     def test_mathcad_reproduction_separate(self):
