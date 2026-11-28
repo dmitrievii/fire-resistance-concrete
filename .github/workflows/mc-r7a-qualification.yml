@@ -1,0 +1,21 @@
+name: MC-R7A independent mesh and branch qualification
+on:
+  push:
+    branches: [feat/mc-r7a-mesh-branch]
+  workflow_dispatch:
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p test_mc_r7a_mesh_branch.py -v
+      - run: python -m unittest discover -s tests -p test_mc_r7_dual_route.py -v
+      - run: python -m unittest discover -s tests -p test_r069d1_tkp_fire_materials.py -v
+      - run: python -m unittest discover -s tests -p test_r069d3_tkp_heat.py -v
