@@ -88,11 +88,14 @@ def add_result(doc,r):
         add_text(doc,"Тепловое поле не определено: "+str(exc))
     add_heading(doc,"3. Расчёт несущей способности при требуемом времени",2)
     if q.get("sections"):
+        if q.get("pure_axial_independent_planes"):
+            add_text(doc,"Центральное сжатие: независимые расчёты в двух плоскостях с минимальными эксцентриситетами. Приведено определяющее направление каждого сечения. Это инженерный конверт, не двухосный расчёт сопротивления.")
+            add_table(doc,["Ось","Сечение","M₀, кН·м","MII, кН·м","MRd, кН·м","U"],[({"x":"y","y":"z"}[a],s["id"],n(s["M0_kNm"]),n(s["M2_kNm"]),n((s["capacity"] or {}).get("M_Rd_kNm")),n(s["engineering_utilization"],5)) for a,v in q["pure_axial_axis_checks"].items() for s in v["sections"]])
         add_text(doc,f"Редуцированная площадь бетона Ac,fi = {n(q.get('net_area_m2'),6)} м²; критическая температура {n(q.get('critical_C'),0)} °C.")
         add_table(doc,["Стержень","θs, °C","fy, МПа","Es, МПа"],
             [(b["id"],n(b["T_C"],1),n(b["fy"],1),n(b["E"],1)) for b in q["bars"]])
         for s in q["sections"]:
-            add_heading(doc,"Сечение "+s["id"],2)
+            add_heading(doc,"Сечение "+s["id"]+" · ось "+{"x":"y","y":"z"}.get(s.get("bending_axis",q.get("axis")),"—"),2)
             add_equation(doc,"",[f"e_min = max(h/30; 0,020) = {n(s['minimum_eccentricity_m'],5)} м"])
             add_equation(doc,"",[f"|M₀| = max(|M|; N·e_min) = max({n(abs(s['M_input_kNm']))}; {n(s['N_kN'])}·{n(s['minimum_eccentricity_m'],5)}) = {n(abs(s['M0_kNm']))} кН·м"])
             for ax,label in (("x","y"),("y","z")):

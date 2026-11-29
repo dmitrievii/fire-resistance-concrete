@@ -42,11 +42,14 @@ def history(column,end_minute,grid=21):
     return rows
 
 def chart_series(rows):
-    # Combine only bars whose complete time histories are identical.
+    # Display grouping only: round-off below 1e-6 C must not create
+    # visually identical duplicate traces. Raw thermal values stay intact.
     groups={}
     for bar in rows[0]["bars_C"]:
         values=tuple(row["bars_C"].get(bar) for row in rows)
-        groups.setdefault(values,[]).append(bar)
+        key=tuple(None if x is None else round(x,6) for x in values)
+        if key not in groups:groups[key]=(values,[])
+        groups[key][1].append(bar)
     return {"Бетон · центр":[r["centre_C"] for r in rows],
             "Бетон · максимум сетки":[r["max_grid_C"] for r in rows],
-            **{"Арматура "+", ".join(ids):list(values) for values,ids in groups.items()}}
+            **{"Арматура "+", ".join(ids):list(values) for values,ids in groups.values()}}

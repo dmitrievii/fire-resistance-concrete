@@ -74,15 +74,18 @@ def nominal(N,*,fck,fcmean,A,I,EIc,EIs,L,mu,phi):
             "kc":kc,"EIc_kNm2":EIc,"EIs_kNm2":EIs,"B_kNm2":B,"Ncrit_kN":Ncr,
             "N_over_Ncrit":N/Ncr,"eta":1/(1-N/Ncr) if N<Ncr else None}
 
-def assess(column,t,*,action_contract,creep_by_axis,area_method,retained_basis="table9",
-           bar_distance_convention="clear",strips=48,order=8):
+def _assess_axis(column,t,*,action_contract,creep_by_axis,area_method,retained_basis="table9",
+           bar_distance_convention="clear",strips=48,order=8,forced_axis=None):
     out={"method":METHOD,"t":float(t),"state":UNKNOWN,"normative_claim":False,
          "actual_t_R_minutes":None,"actual_U_t":None,"production_admitted":False}
     try:
         require(all(action_contract.get(k) is True for k in red.CONTRACT),"ACTION_CONTRACT_REQUIRED")
         require(area_method in ("contour","k27_cross"),"EXPLICIT_GEOMETRY_REQUIRED")
         require(type(strips) is int and 8<=strips<=256 and type(order) is int and 2<=order<=32,"integration settings")
-        axis,issues=_action_plane(column);require(axis is not None,";".join(issues))
+        axis,issues=_action_plane(column)
+        if forced_axis in ("x","y") and issues==["BENDING_SYMMETRY_PLANE_NOT_ESTABLISHED_PURE_AXIAL"]:
+            axis=forced_axis;issues=[]
+        require(axis is not None,";".join(issues))
         issues=_bar_layout_scope(column,axis);require(not issues,";".join(issues))
         f=build_annex_k_snapshot(column,t,bar_distance_convention=bar_distance_convention)
         require(set(f["exposed_faces"])=={"left","right","bottom","top"},"FOUR_FACE_SYMMETRIC_HEATING_REQUIRED")
@@ -135,7 +138,7 @@ def assess(column,t,*,action_contract,creep_by_axis,area_method,retained_basis="
                 else:
                     ratios["bending"]=abs(M2)/MR;U=max(ratios.values())
                     state=WITHIN if U<=1 else EXCEEDED;limit=max(ratios,key=ratios.get)
-            rows.append({"id":str(sec["id"]),"N_kN":N,"M_input_kNm":M,"minimum_eccentricity_m":emin,
+            rows.append({"id":str(sec["id"]),"bending_axis":axis,"N_kN":N,"M_input_kNm":M,"minimum_eccentricity_m":emin,
                 "M0_kNm":M0,"M2_kNm":M2,"N_section_limit_kN":Ncap,"nominal":rigid,
                 "capacity":cap,"ratios":ratios,"engineering_utilization":U,"utilization_lower_bound":max(ratios.values()),
                 "state":state,"governing_check":limit})
@@ -152,6 +155,42 @@ def assess(column,t,*,action_contract,creep_by_axis,area_method,retained_basis="
                 "OUT_OF_PLANE_STABILITY_CHECK_NOT_BIAXIAL_RESISTANCE","K27_SHAPE_OR_CONTOUR_SELECTION_REQUIRES_REVIEW"]}
     except (ValueError,TypeError,KeyError,ArithmeticError) as e:
         return {**out,"reason":str(e)}
+
+def assess(column,t,**options):
+    """Zero input moments: independent minimum-eccentricity checks in both
+    planes, without changing loads. Existing scope guards apply in each.
+    This is an engineering envelope, not biaxial resistance or normative R.
+    """
+    axis,issues=_action_plane(column)
+    if issues!=["BENDING_SYMMETRY_PLANE_NOT_ESTABLISHED_PURE_AXIAL"]:
+        return _assess_axis(column,t,**options)
+    # Check layout in both planes before starting the expensive solver.
+    errors={a:_bar_layout_scope(column,a) for a in ("x","y")}
+    if any(errors.values()):
+        q=_assess_axis(column,t,**options)
+        q["reason"]="BENDING_SYMMETRY_PLANE_NOT_ESTABLISHED_PURE_AXIAL;PURE_AXIAL_TWO_PLANE_SCOPE;"+ ";".join(k for a in ("x","y") for k in errors[a])
+        q["pure_axial_scope_by_axis"]=errors
+        return q
+    checks={a:_assess_axis(column,t,forced_axis=a,**options) for a in ("x","y")}
+    unknown=[a for a,v in checks.items() if v["state"]==UNKNOWN]
+    if unknown:
+        q=dict(checks[unknown[0]])
+        q["reason"]="PURE_AXIAL_TWO_PLANE_UNRESOLVED;"+ ";".join(v.get("reason","") for a,v in checks.items() if a in unknown)
+        q["pure_axial_axis_checks"]=checks
+        return q
+    def rank(v):
+        return (v["state"]==EXCEEDED,v.get("utilization_lower_bound") or 0.)
+    q=dict(max(checks.values(),key=rank))
+    # Section-level governing rows may differ between axes.
+    rows=[]
+    for i in range(len(q["sections"])):
+        rows.append(dict(max((checks[a]["sections"][i] for a in checks),key=rank)))
+    q.update(sections=rows,pure_axial_independent_planes=True,pure_axial_axis_checks=checks,
+        state=EXCEEDED if any(v["state"]==EXCEEDED for v in rows) else WITHIN,
+        engineering_utilization=max(v["engineering_utilization"] for v in rows) if all(v["engineering_utilization"] is not None for v in rows) else None,
+        utilization_lower_bound=max(v["utilization_lower_bound"] for v in rows))
+    return q
+
 
 def history(column,*,end_minute,required_minutes,**options):
     require(type(end_minute) is int and type(required_minutes) is int and 0<=required_minutes<=end_minute<=column["fire_minutes"],"whole minute window")

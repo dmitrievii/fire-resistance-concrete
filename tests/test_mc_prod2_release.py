@@ -181,3 +181,30 @@ class FailedOutputTests(unittest.TestCase):
             self.assertEqual(len(doc.inline_shapes),2)
             self.assertNotIn("METHOD_INTERPRETATIONS_NOT_EXTERNALLY_APPROVED",text)
             self.assertNotIn("Clear distance to bar surface",text)
+
+class AxialAndPresentationTests(unittest.TestCase):
+    def test_pure_axial_independent_planes(self):
+        from rc_fire.integration import mc_prod1_direct_sp as m
+        c=inputs()
+        c["bars"]=[b for b in c["bars"] if b["x_mm"]!=c["b_mm"]/2]
+        self.assertEqual(len(c["bars"]),4)
+        for s in c["sections"]:s["Mx_kNm"]=s["My_kNm"]=0.
+        c["mu_x"]=.8;c["mu_y"]=1.2
+        q=r.calculate(c,**{**OP,"required_minutes":5,"end_minute":5})
+        self.assertEqual(q["engineering_status"],"ENGINEERING_CHECK_WITHIN_ONLY",q["history"])
+        v=q["required_snapshot"]
+        self.assertTrue(v["pure_axial_independent_planes"])
+        self.assertEqual(set(v["pure_axial_axis_checks"]),{"x","y"})
+        self.assertTrue(all(s["Mx_kNm"]==s["My_kNm"]==0 for s in q["column"]["sections"]))
+        for a,w in v["pure_axial_axis_checks"].items():
+            for s in w["sections"]:
+                self.assertAlmostEqual(s["M0_kNm"],s["N_kN"]*.02)
+                self.assertEqual(s["bending_axis"],a)
+        self.assertAlmostEqual(v["engineering_utilization"],max(w["engineering_utilization"] for w in v["pure_axial_axis_checks"].values()))
+    def test_temperature_grouping_and_annex_panel(self):
+        from rc_fire.integration.mc_prod_thermal_output import chart_series
+        s=chart_series([{"t":0,"centre_C":20.,"max_grid_C":20.,"bars_C":{"S1":20.,"S2":20.}},
+                       {"t":1,"centre_C":20.,"max_grid_C":21.,"bars_C":{"S1":20.12345600001,"S2":20.12345600002}}])
+        self.assertIn("Арматура S1, S2",s)
+        self.assertEqual(len(s),3)
+        self.assertEqual(s["Арматура S1, S2"][1],20.12345600001)

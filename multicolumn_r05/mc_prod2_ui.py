@@ -34,8 +34,10 @@ def render(st,report,*,cid='c1'):
     else:st.info("Нет вычисленных значений U(t). График не строится.")
     render_thermal(st,report,cid)
     st.subheader("Расчётные сечения при Rтреб")
+    if q.get("pure_axial_independent_planes") and q.get("sections"):
+        st.caption("Центральное сжатие: независимые проверки по двум осям с минимальным эксцентриситетом; показано определяющее направление каждого сечения.")
     if q.get("sections"):
-        st.dataframe(pd.DataFrame([{"Сечение":s["id"],"N, кН":s["N_kN"],"M I, кН·м":s["M0_kNm"],
+        st.dataframe(pd.DataFrame([{"Сечение":s["id"],"Ось изгиба":{"x":"y","y":"z"}.get(s.get("bending_axis",q.get("axis")),"—"),"N, кН":s["N_kN"],"M I, кН·м":s["M0_kNm"],
             "M II, кН·м":s["M2_kNm"],"Ncrit,x, кН":s["nominal"]["x"]["Ncrit_kN"],
             "Ncrit,y, кН":s["nominal"]["y"]["Ncrit_kN"],"MRd, кН·м":(s["capacity"] or {}).get("M_Rd_kNm"),
             "U, %":None if s["engineering_utilization"] is None else 100*s["engineering_utilization"],
@@ -44,10 +46,7 @@ def render(st,report,*,cid='c1'):
         st.dataframe(pd.DataFrame([{"Стержень":v["id"],"Температура, °C":v["T_C"],"fy, МПа":v["fy"],"E, МПа":v["E"]} for v in q["bars"]]),hide_index=True)
     else:st.info(reason(q.get("reason")))
     st.subheader("Приложение Л — хрупкое разрушение")
-    ann=report["annex_l"]
-    if ann["F"] is not None:st.metric("F",f"{ann['F']:.4f}")
-    if ann.get("protection_required"):st.error("F > 4: требуются защитные мероприятия по Л.6.")
-    st.write(label(ann["status"]))
+    render_annex_l(st,report["annex_l"])
     with st.expander("Исходные допущения и нормативные ограничения"):
         for k in INTERPRETATIONS:st.write(INTERPRETATIONS_RU.get(k,k))
         for code in report["blockers"]:st.write("• "+label(code))
@@ -73,7 +72,13 @@ def render_thermal(st,report,cid):
     for label,values in chart_series(rows).items():
         fig.add_scatter(x=[r["t"] for r in rows],y=values,name=label,mode="lines",connectgaps=False)
     fig.add_vline(x=o["required_minutes"],line_dash="dash")
-    fig.update_layout(xaxis_title="Время пожара, мин",yaxis_title="Температура, °C",height=420,legend=dict(orientation="h"))
+    # Legend above plot, with its own reserved area; never over x-axis title.
+    import math
+    legend_extra=24*math.ceil(len(fig.data)/3)
+    fig.update_layout(xaxis=dict(title=dict(text="Время пожара, мин",standoff=18),automargin=True),
+        yaxis=dict(title=dict(text="Температура, °C",standoff=12),automargin=True),
+        height=400+legend_extra,margin=dict(l=65,r=25,t=35+legend_extra,b=80),
+        legend=dict(orientation="h",x=0,y=1.03,yanchor="bottom",entrywidth=165,entrywidthmode="pixels"))
     st.plotly_chart(fig,use_container_width=True,key="mc_temp_history_"+cid)
     st.subheader("Температурное поле сечения")
     t=st.slider("Время температурного поля, мин",0,int(o["end_minute"]),int(o["required_minutes"]),key="mc_temp_time_"+cid+"_"+report["input_sha256"][:12])
@@ -116,3 +121,41 @@ def render_report_downloads(st,report,reports,missing,cid,create_report):
         pdf=kind=="PDF"
         st.download_button("Скачать отчёт",cached[2],file_name=("RC_Fire_combined" if scope=="Все конструкции" else "RC_Fire_"+cid)+(".pdf" if pdf else ".docx"),
             mime="application/pdf" if pdf else "application/vnd.openxmlformats-officedocument.wordprocessingml.document",key="mc_download_report_"+cid)
+
+def render_annex_l(st,ann):
+    """Separate numerical criterion and source/applicability status."""
+    d=ann.get("details") or {};v=ann.get("F")
+    st.caption("СП 2.02.05-2026 · приложение Л · формула (Л.1)")
+    if v is None:
+        st.info("Критерий F не определён. "+(d.get("reason") or label(ann.get("status"))))
+    else:
+        a,b,c=st.columns(3)
+        a.metric("Критерий F",f"{v:.4f}")
+        b.metric("Граница по Л.6","4,00")
+        c.metric("Расчётная категория","F ≤ 4" if v<=4 else "4 < F ≤ 6" if v<=6 else "F > 6")
+        if v>4:
+            st.error("По расчётному критерию требуются защитные мероприятия (Л.6). "+("Прогнозируется хрупкое разрушение." if v>6 else "Потенциально опасный диапазон."))
+        elif ann.get("status")=="ANNEX_L_CRITERION_WITHIN":
+            st.success("По критерию F хрупкое разрушение не прогнозируется в принятой расчётной модели.")
+        else:
+            st.info("F ≤ 4: по численному критерию хрупкое разрушение не прогнозируется. Это условная оценка.")
+        if ann.get("status") not in ("ANNEX_L_CRITERION_WITHIN","PROTECTION_REQUIRED_NOT_MODELLED"):
+            st.warning("Применимость: "+label(ann.get("status")))
+        elif ann.get("status")=="PROTECTION_REQUIRED_NOT_MODELLED":
+            st.caption("Защитные мероприятия не моделировались.")
+        if d.get("critical_temperature_C") is not None:
+            st.caption(f"Определяющая температура в проверке Л.1: {d['critical_temperature_C']:g} °C.")
+    with st.expander("Расчёт и исходные данные приложения Л",expanded=False):
+        co=d.get("coefficients") or {}
+        names={"alpha_F":"Коэффициент αF","beta":"Коэффициент β","Ec_MPa":"Модуль бетона Ec, МПа",
+          "rho0_kg_m3":"Сухая плотность ρ₀, кг/м³","rho_kg_m3":"Плотность влажного бетона, кг/м³",
+          "Wc_kg_kg":"Массовая влажность Wc, кг/кг","Wz_m3_m3":"Объёмная влажность Wэ, м³/м³",
+          "K1c_MN_m3_2":"Коэффициент K1c","np_percent_from_L2_L3":"Пористость np, %"}
+        if co:st.dataframe(pd.DataFrame([{"Параметр":names.get(k,k),"Значение":float(x) if isinstance(x,(int,float)) else str(x)} for k,x in co.items()]),hide_index=True)
+        profiles=d.get("temperature_profile") or []
+        if profiles:st.dataframe(pd.DataFrame([{"Температура, °C":p["temperature_C"],"αbt, 1/°C":p["alpha_bt_1_C"],
+          "λ, Вт/(м·К)":p["lambda_W_mC"],"F":p["F"]} for p in profiles]),hide_index=True)
+        if d.get("reason"):st.write(d["reason"])
+        if d.get("moisture_method_qualified") is False:st.caption("Интерпретация единиц влажности по Л.5 требует согласования.")
+        if d.get("natural_sand_verified") is False:st.caption("Природный песок принят как исходное допущение.")
+        st.caption("Проверка по приложению Л не заменяет механическую проверку предельного состояния R.")
