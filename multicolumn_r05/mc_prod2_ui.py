@@ -46,7 +46,7 @@ def render(st,report,*,cid='c1'):
         st.dataframe(pd.DataFrame([{"Стержень":v["id"],"Температура, °C":v["T_C"],"fy, МПа":v["fy"],"E, МПа":v["E"]} for v in q["bars"]]),hide_index=True)
     else:st.info(reason(q.get("reason")))
     st.subheader("Приложение Л — хрупкое разрушение")
-    render_annex_l(st,report["annex_l"])
+    render_annex_l(st,report["annex_l"],cid)
     with st.expander("Исходные допущения и нормативные ограничения"):
         for k in INTERPRETATIONS:st.write(INTERPRETATIONS_RU.get(k,k))
         for code in report["blockers"]:st.write("• "+label(code))
@@ -122,7 +122,7 @@ def render_report_downloads(st,report,reports,missing,cid,create_report):
         st.download_button("Скачать отчёт",cached[2],file_name=("RC_Fire_combined" if scope=="Все конструкции" else "RC_Fire_"+cid)+(".pdf" if pdf else ".docx"),
             mime="application/pdf" if pdf else "application/vnd.openxmlformats-officedocument.wordprocessingml.document",key="mc_download_report_"+cid)
 
-def render_annex_l(st,ann):
+def render_annex_l(st,ann,cid='c1'):
     """Separate numerical criterion and source/applicability status."""
     d=ann.get("details") or {};v=ann.get("F")
     st.caption("СП 2.02.05-2026 · приложение Л · формула (Л.1)")
@@ -133,6 +133,14 @@ def render_annex_l(st,ann):
         a.metric("Критерий F",f"{v:.4f}")
         b.metric("Граница по Л.6","4,00")
         c.metric("Расчётная категория","F ≤ 4" if v<=4 else "4 < F ≤ 6" if v<=6 else "F > 6")
+        import plotly.graph_objects as go
+        upper=max(8.,float(v)*1.12)
+        fig=go.Figure(go.Indicator(mode="gauge",value=v,gauge=dict(shape="bullet",
+            axis=dict(range=[0,upper],tickvals=[0,2,4,6,upper] if upper>8 else [0,2,4,6,8]),
+            steps=[dict(range=[0,4],color="#a4cbb2"),dict(range=[4,6],color="#e8c580"),dict(range=[6,upper],color="#dba0a0")],
+            bar=dict(color="#34465b",thickness=.5),threshold=dict(line=dict(color="#34465b",width=2),thickness=.9,value=4))))
+        fig.update_layout(height=100,margin=dict(l=25,r=25,t=12,b=30))
+        st.plotly_chart(fig,use_container_width=True,key="mc_annex_l_gauge_"+cid)
         if v>4:
             st.error("По расчётному критерию требуются защитные мероприятия (Л.6). "+("Прогнозируется хрупкое разрушение." if v>6 else "Потенциально опасный диапазон."))
         elif ann.get("status")=="ANNEX_L_CRITERION_WITHIN":
